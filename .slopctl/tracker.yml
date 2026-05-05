@@ -1,0 +1,77 @@
+.cursor/skills/semantic-versioning/SKILL.md:
+  original_sha: 1dafed38ef2647b30a990117fdfd868502a8a52e52360ce5038b8f256163fade
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.850821+00:00
+  lang: none
+  agent: all
+  category: skill
+.editorconfig:
+  original_sha: 2cdf8de1f750e1c41bb875838dc70caa8dc99b06def6caff7a61bbcb201d59fb
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.851517+00:00
+  lang: rust
+  agent: all
+  category: language
+.cursor/commands/init-session.md:
+  original_sha: 21f4305fa05b0a465480784c61b7236343f613cd364236c3e9ca23e81d57ea53
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.850438+00:00
+  lang: none
+  agent: cursor
+  category: agent
+.cursor/skills/git-workflow/SKILL.md:
+  original_sha: f664bd947eb5b5c0f71d56a2d32393a4b24827c0c4b12bc0dd470eff7227d2b3
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.850638+00:00
+  lang: none
+  agent: all
+  category: skill
+.rustfmt.toml:
+  original_sha: 3cd36b434eef756854beec4e5dfc59f52f06fee47dfd6e20f264caa6ed50a113
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.851904+00:00
+  lang: rust
+  agent: all
+  category: language
+.agents/skills/rust-coding-conventions/SKILL.md:
+  original_sha: 8ee985725d7288f8dd471c2975352b2e5e687e0d95a655f2a01a01a60283e2d2
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.850257+00:00
+  lang: rust
+  agent: all
+  category: skill
+.gitignore:
+  original_sha: a38caa829ecdc7fdc18ad40bdb9d7e3da08b93cd712a558aabf524ac6e36037e
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.851777+00:00
+  lang: rust
+  agent: all
+  category: integration
+AGENTS.md:
+  original_sha: f7dfd399732d42eae8fcadad1187686ba2aed1b51db1ce24f9b89b56b3e40db2
+  template_version: 5
+  installed_date: 2026-05-05T09:58:03.778330+00:00
+  lang: rust
+  agent: all
+  category: main
+.agents/skills/rust-build-commands/SKILL.md:
+  original_sha: dea7d809af33ef34c5700736fda29b58f31d564266646ffda85d4f3d24c748d5
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.850015+00:00
+  lang: rust
+  agent: all
+  category: skill
+.cursorrules:
+  original_sha: e63af7a5c3d4f5725dc90737c339b302c77eaddeeaa0c791a2b0947f41d69083
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.851397+00:00
+  lang: none
+  agent: cursor
+  category: agent
+.gitattributes:
+  original_sha: b06645d6d1fca42aa742230b5ea0875ba8b996198073db1872402a9ca7ac6356
+  template_version: 5
+  installed_date: 2026-05-05T09:55:19.851642+00:00
+  lang: none
+  agent: all
+  category: integration

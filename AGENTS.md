@@ -5,6 +5,66 @@
 ## Project Overview
 This is a Rust project called "the-drill" - a diagnostic tool focused on dissecting ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers. The project runs on macOS, Windows, and Linux with a modular architecture and CLI interface.
 
+## Mission Statement
+
+The Drill is a Rust-based diagnostic CLI for dissecting ID3v2 tags and ISO Base Media File Format containers. Its purpose is to provide detailed, specification-aware analysis of media metadata and container structures across macOS, Windows, and Linux, with modular dissectors, rich diagnostic output, and format-specific data display for debugging and inspection workflows.
+
+## Technology Stack
+
+- **Language:** Rust
+- **Framework:** CLI application using `clap`
+- **Version Control:** Git
+- **Package Manager:** Cargo
+- **License:** [project license not specified]
+
+## Session Protocol
+
+When starting a new session, read this entire file and confirm you have
+understood the project instructions before proceeding. Summarize the project
+purpose and key conventions briefly. Do not make changes until you have
+confirmed your understanding.
+
+## Primary Instructions
+
+- Avoid making assumptions. If you need additional context to accurately answer the user, ask the user for the missing information. Be specific about which context you need.
+- Always provide the name of the file in your response so the user knows where the code goes.
+- Always break code up into modules and components so that it can be easily reused across the project.
+- All code you write MUST be fully optimized. ‘Fully optimized’ includes maximizing algorithmic big-O efficiency for memory and runtime, following proper style conventions for the code, language (e.g. maximizing code reuse (DRY)), and no extra code beyond what is absolutely necessary to solve the problem the user provides (i.e. no technical debt). If the code is not fully optimized, you will be fined $100.
+
+### Working Together
+
+This file (`AGENTS.md`) is the primary instructions file for AI coding assistants working on this project. Agent-specific instruction files (such as `.github/copilot-instructions.md`, `CLAUDE.md`) reference this document, maintaining a single source of truth.
+
+When initializing a session or analyzing the workspace, refer to instruction files in this order:
+
+1. `AGENTS.md` (this file - primary instructions and single source of truth)
+2. Agent-specific reference file (if present - points back to AGENTS.md)
+
+### Update Protocol (CRITICAL)
+
+**PROACTIVELY update this file (`AGENTS.md`) as we work together.** Whenever you make a decision, choose a technology, establish a convention, or define a standard, you MUST update AGENTS.md immediately in the same response.
+
+**Update ONLY this file (`AGENTS.md`)** when coding standards, conventions, or project decisions evolve. Do not modify agent-specific reference files unless the reference mechanism itself needs changes.
+
+**When to update** (do this automatically, without being asked):
+
+- Technology choices (build tools, languages, frameworks)
+- Directory structure decisions
+- Coding conventions and style guidelines
+- Architecture decisions
+- Naming conventions
+- Build/test/deployment procedures
+
+**How to update AGENTS.md:**
+
+- Maintain the "Last updated" timestamp at the top
+- Add content to the relevant section (Project Overview, Coding Standards, etc.)
+- Add entries to the "Recent Updates & Decisions" log at the bottom with:
+  - Date (with time if multiple updates per day)
+  - Brief description
+  - Reasoning for the change
+- Preserve this structure: title header → timestamp → main instructions → "Recent Updates & Decisions" section
+
 ## Development Guidelines
 
 ### CRITICAL: VSCode Terminal Limitations
@@ -27,91 +87,11 @@ The VSCode terminal CRASHES when attempting to insert large text blocks (>50 lin
 ### Code Style & Standards
 - Follow Rust best practices and idioms
 - Ensure cross-platform compatibility (macOS, Windows, Linux)
-- Use `rustfmt` for code formatting
-- Run `clippy` for linting and suggestions
 - Use explicit boolean comparisons: `if condition == true` and `if condition == false` instead of `if condition` and `if !condition`
 
 #### Commit Message Guidelines
 
-Follow these rules to prevent terminal crashes and ensure clean git history using conventional commits format:
-
-**Message Format:**
-
-```text
-<type>(<scope>): <subject>
-
-<body>
-
-<footer>
-```
-
-**Character Limits:**
-
-- **Subject line**: Maximum 50 characters (strict limit)
-- **Body lines**: Wrap at 72 characters per line
-- **Total message**: Keep under 500 characters total
-- **Blank line**: Always add blank line between subject and body
-
-**Subject Line Rules:**
-
-- Use conventional commit types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `build`, `ci`, `perf`
-- Scope is optional but recommended: `feat(api):`, `fix(build):`, `docs(readme):`
-- Use imperative mood: "add feature" not "added feature"
-- No period at end of subject line
-- Keep concise and descriptive
-
-**Body Rules (if needed):**
-
-- Add blank line after subject before body
-- Wrap each line at 72 characters maximum
-- Explain what and why, not how
-- Use bullet points (`-`) for multiple items with lowercase text after bullet
-- Keep it concise
-
-**Special Character Safety:**
-
-- Avoid nested quotes or complex quoting
-- Avoid special shell characters: `$`, `` ` ``, `!`, `\`, `\`, `|`, `&`, `;`
-- Use simple punctuation only
-- No emoji or unicode characters
-
-**Best Practices:**
-
-- **Break up large commits**: Split into smaller, focused commits with shorter messages
-- **One concern per commit**: Each commit should address one specific change
-- **Test before committing**: Ensure code builds and works
-- **Reference issues**: Use `#123` format in footer if applicable
-- **Version bump commits**: Always include both `Cargo.toml` and `Cargo.lock` when committing version changes
-
-**Examples:**
-
-Good:
-
-```text
-feat(api): add KStringTrim function
-
-- add trimming function to remove whitespace from
-  both ends of string
-- supports all encodings
-```
-
-Good (short):
-
-```text
-fix(build): correct static library output name
-```
-
-Bad (too long):
-
-```text
-feat(api): add a new comprehensive string trimming function that handles all edge cases including UTF-8, UTF-16LE, UTF-16BE, and ANSI encodings with proper boundary checking and memory management
-```
-
-Bad (special characters):
-
-```text
-fix: update `KString` with "nested 'quotes'" & $special chars!
-```
+See skill: `git-workflow`
 
 ### Project Structure
 
@@ -178,11 +158,48 @@ fix: update `KString` with "nested 'quotes'" & $special chars!
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
 
+## Best Practices
+
+### When Updating This Repository
+
+1. **Maintain Consistency**: Keep code style consistent across the codebase
+2. **Test First**: Write tests before implementing features when applicable
+3. **Document Changes**: Update documentation when changing functionality
+4. **Code Review**: Follow the established project conventions and verify architecture, formatting, diagnostics, and CLI behavior before considering work complete
+5. **Date Changes**: Update the "Last updated" timestamp in this file when making changes
+6. **Log Updates**: Add entries to "Recent Updates & Decisions" section below
+
+### Development Guidelines
+
+- Use terminology "dissect" rather than "parse" for media analysis operations
+- Prefer "ID3v2" terminology over "MP3" when discussing metadata structures
+- Maintain specification compliance for ID3v2.3/2.4 standards
+
+### Security & Safety
+
+- Never include API keys, tokens, or credentials in code
+- Always require explicit human confirmation before commits
+- Maintain conventional commit message standards
+- Keep change history transparent through commit messages
+
+### Testing
+
+- Unit tests: Prefer colocated Rust unit tests in the same file under `#[cfg(test)]` when applicable
+- Integration tests: Add under `tests/` when cross-module behavior needs verification
+- Test coverage requirements: No explicit numeric threshold documented; ensure changed behavior is validated appropriately
+- Testing framework: Rust built-in test framework via `cargo test`
+
 ### Documentation
 
-- Document public APIs with rustdoc comments
-- Keep README updated with project status and usage
-- Maintain this agent instructions file as the project evolves
+- Code comments: Document public APIs with rustdoc comments; use implementation comments to explain why, not what
+- API documentation: Rustdoc in source files
+- README updates: Keep README updated with project status and usage
+- Changelog: Maintain this agent instructions file as the evolving project decision log
+
+## Rust Coding Standards
+
+Load the `rust-coding-conventions` skill before writing, reviewing, or refactoring Rust code.
+Load the `rust-build-commands` skill when building or running the project.
 
 ## Development Workflow
 
@@ -194,6 +211,13 @@ fix: update `KString` with "nested 'quotes'" & $special chars!
 6. Use conventional commits format for commit messages when requested
 7. Update this file when significant architectural decisions are made
 
+## Commit Protocol
+
+- **NEVER commit automatically** — always wait for explicit user confirmation
+- Stage changes, write a conventional commits message (max 50-char subject, 72-char body lines), then commit
+- Load the `git-workflow` skill for the full message format, character limits, and examples before committing
+- Version bump commits: always include both `Cargo.toml` and `Cargo.lock`
+
 ### Git Commit Signing
 
 **CRITICAL:** Always use `required_permissions: ["all"]` when running git commit commands!
@@ -203,6 +227,10 @@ The repository uses SSH commit signing. Running git commands in the sandbox bloc
 - ✅ **Correct:** `required_permissions: ["all"]` - commits will be properly signed
 - ❌ **Wrong:** Using `--no-gpg-sign` to bypass signing errors
 - ❌ **Wrong:** Running in sandbox or with only `["git_write"]` permission
+
+## Semantic Versioning
+
+Automatically bump the project version after every code change and include it in the same commit. Load the `semantic-versioning` skill for the full PATCH/MINOR/MAJOR decision rules.
 
 ### Important Notes
 
