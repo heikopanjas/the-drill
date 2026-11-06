@@ -95,9 +95,10 @@ See skill: `git-workflow`
   - `src/id3v2.rs` - Module entry point and re-exports
   - `src/id3v2/frame.rs` - ID3v2 frame data structure and parsing utilities
   - `src/id3v2/text_encoding.rs` - Text encoding types and decoding utilities
-  - `src/id3v2/tools.rs` - Utility functions (tag header reading, synchsafe integers, unsynchronization, frame ID tables, embedded frames, frame header display)
+  - `src/id3v2/tools.rs` - Utility functions (tag header reading, strict and masked synchsafe integers, unsynchronization, frame ID syntax and version status, frame header display)
+  - `src/id3v2/frame_format.rs` - `FrameFormat`: undoes ID3v2.3/2.4 frame format transformations and reads the bytes they add
   - `src/id3v2/tag.rs` - Dissected tag model (`Id3v2Tag`, body, extended header, frame entries)
-  - `src/id3v2/walker.rs` - Shared, version-parameterized walk over tag header, extended header and frames
+  - `src/id3v2/walker.rs` - Version-parameterized walk over tag header, extended header, footer and frames; `walk_frame_list` serves top-level and CHAP/CTOC embedded frames alike
   - `src/id3v2/render.rs` - Text rendering of dissected tags
   - `src/id3v2/dissectors/v3.rs` - ID3v2.3 dissector (identity and detection; delegates to the walker)
   - `src/id3v2/dissectors/v4.rs` - ID3v2.4 dissector (identity and detection; delegates to the walker)
@@ -164,7 +165,7 @@ See skill: `git-workflow`
 - **Exit Status**: 0 = no malformed structures, 1 = fatal error, 2 = dissection completed with malformed structures. Diagnostics go to standard error after the dissection output
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
-- **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
+- **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with typed frame decoders and UTF-16 text support. ID3v2.3 undoes unsynchronisation for the whole tag; ID3v2.4 frame sizes count on-disk bytes, so its tag-level and frame-level unsynchronisation are undone per frame. Frame format additions are removed before decoding, compressed or encrypted frames stay opaque, and unknown but well-formed frame IDs are kept
 - **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 26 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis

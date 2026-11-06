@@ -92,7 +92,7 @@ impl TableOfContentsFrame
         // Parse embedded sub-frames (rest of the data)
         let sub_frames = if pos < data.len()
         {
-            crate::id3v2::tools::parse_embedded_frames(&data[pos..], context)
+            crate::id3v2::walker::parse_embedded_frames(&data[pos..], context)
         }
         else
         {

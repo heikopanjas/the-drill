@@ -73,6 +73,20 @@ impl fmt::Display for Diagnostic
     }
 }
 
+/// Returns the diagnostic path of a structure labelled `label` inside the structure at `parent_path`, which is empty at
+/// top level
+pub fn child_path(parent_path: &str, label: &str) -> String
+{
+    if parent_path.is_empty() == true
+    {
+        label.to_string()
+    }
+    else
+    {
+        format!("{}/{}", parent_path, label)
+    }
+}
+
 /// Diagnostics of one dissection, in the order they were found
 #[derive(Debug, Default)]
 pub struct DissectReport

@@ -10,10 +10,10 @@ use crate::{
     Result,
     byte_reader::ByteReader,
     cli::DissectOptions,
-    diagnostic::{DiagnosticKind, DissectReport, DissectSession},
+    diagnostic::{DiagnosticKind, DissectReport, DissectSession, child_path},
     dissection::DissectedFormat,
     isobmff::{
-        r#box::{IsobmffBox, child_path},
+        r#box::IsobmffBox,
         container::{ContainerKind, MAX_PREFIX_LEN},
         content::*,
         fourcc::FourCc,

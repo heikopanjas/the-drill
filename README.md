@@ -8,6 +8,9 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 
 - **ID3v2.3 and ID3v2.4 dissection** of the tag header, extended header and frames
 - **Typed frame decoding** for text, URL, COMM/USLT, APIC, UFID, TXXX and WXXX frames; other frames are shown as raw data
+- **Frame format flags**: ID3v2.4 per-frame unsynchronisation, grouping identifiers, encryption methods and data length indicators, and the ID3v2.3 decompressed size, encryption and grouping bytes, are removed before decoding; compressed or encrypted frames are kept as data and reported as unsupported
+- **Unknown frames are kept**: frames defined only for the other version or not defined at all are shown and reported as unsupported, experimental `X`/`Y`/`Z` frames silently; only malformed frame IDs or sizes end a frame list
+- **Tag structure checks**: extended header flags, CRC and restrictions, the ID3v2.3 declared padding size, zero-filled padding, synchsafe sizes and the ID3v2.4 footer are validated
 - **Chapter frame support** (CHAP/CTOC) from ID3v2 Chapter Frame Addendum
 - **Embedded frame analysis** within chapter structures
 - **Diagnostic output** with hex byte inspection and frame validation
@@ -47,7 +50,7 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
 - Sample entries, fragments, encryption and item metadata are shown as opaque data
-- ID3v2 frame-level flags (unsynchronisation, compression, encryption, grouping, data length indicator) are not applied, and an unknown frame ID ends embedded frame parsing
+- Compressed (zlib) and encrypted ID3v2 frames are not decompressed or decrypted, and the extended header CRC is shown but not verified
 
 ## Installation
 
@@ -296,8 +299,8 @@ Hexdump:
 
 ### ID3v2 Tags
 
-- **ID3v2.3** - Frame dissection with big-endian frame sizes, extended header and tag-level unsynchronisation
-- **ID3v2.4** - Frame dissection with synchsafe frame sizes, extended header and tag-level unsynchronisation
+- **ID3v2.3** - Frame dissection with big-endian frame sizes, extended header with CRC and padding size, frame format additions and tag-level unsynchronisation
+- **ID3v2.4** - Frame dissection with synchsafe frame sizes, extended header flags, frame format flags with per-frame unsynchronisation, and footer
 - **Chapter Frames** - CHAP and CTOC from ID3v2 Chapter Frame Addendum, with embedded sub-frames
 - **Standard frame IDs** are recognized; typed decoders exist for text, URL, COMM, USLT, APIC, UFID, TXXX, WXXX, CHAP and CTOC
 

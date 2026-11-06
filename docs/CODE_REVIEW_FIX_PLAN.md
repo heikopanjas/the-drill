@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0) and 09 (v3.6.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0) and 10 (v3.7.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -748,12 +748,24 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   type/locale/raw bytes, implement keys/indexed ilst, and bounded artwork previews.
   Acceptance: multi-value/localized/custom metadata and >1 MiB artwork remain
   informative with explicit omission notices. Depends on 05/07.
-- [ ] **10 — ID3v2 correctness (F17–F20).** Sub-patch status: [x] 10a UTF-16
+- [x] **10 — ID3v2 correctness (F17–F20).** Sub-patch status: [x] 10a UTF-16
   alignment (F17, v3.0.2): one `find_terminator_offset` scanner advances in whole
   code units and is used by TXXX, WXXX, COMM/USLT, multi-value text and APIC;
   [x] 10b extended header
   (F18, v3.0.3): v2.4 uses the inclusive synchsafe size (minimum 6, one flag
-  byte), v2.3 keeps `4 + size`, and both are bounds-checked; [ ] 10c–f (F19/F20). Required-terminator
+  byte), v2.3 keeps `4 + size`, and both are bounds-checked; [x] 10c–f (F19/F20, v3.7.0): `FrameFormat` undoes v2.4 per-frame and tag-wide
+  unsynchronisation per frame (sizes stay on-disk) and reads group,
+  encryption and data length additions in flag order; v2.3 reads
+  decompressed size, encryption and group bytes and keeps whole-tag
+  unsynchronisation; compressed or encrypted frames stay opaque as
+  unsupported; unknown flags and data length mismatches are malformed. One
+  `walk_frame_list` serves top-level and embedded frames: frame IDs must be
+  A-Z/0-9, unknown but valid frames are kept (other-version and undefined
+  ones reported as unsupported, experimental ones silently), padding must
+  be zero, and non-synchsafe v2.4 sizes end the list. `decode_synchsafe_int`
+  is strict. The v2.4 footer is read and compared with the header, padding
+  next to a footer is malformed, and the extended header flags, CRC,
+  restrictions and v2.3 declared padding size are validated. Required-terminator
   diagnostics and BOM rules stay with 10c–f/F13. Original step text follows.
   Separate patches for UTF-16 alignment,
   extended-header sizes, frame flags/unsync, unknown IDs, synchsafe validation and

@@ -1,9 +1,9 @@
 //! Consistency checks across the sample table boxes of each track
 
 use crate::{
-    diagnostic::{DiagnosticKind, DissectReport},
+    diagnostic::{DiagnosticKind, DissectReport, child_path},
     isobmff::{
-        r#box::{IsobmffBox, child_path},
+        r#box::IsobmffBox,
         content::{ChunkOffsetBox, CompositionOffsetBox, IsobmffContent, SampleDescriptionBox, SampleSizeBox, SampleToChunkBox, SyncSampleBox, TimeToSampleBox}
     }
 };

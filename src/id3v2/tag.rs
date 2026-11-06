@@ -20,6 +20,8 @@ pub struct Id3v2Tag
 {
     /// The 10 header bytes as stored in the file
     pub header_bytes: [u8; TAG_HEADER_SIZE],
+    /// The 10 footer bytes, when the ID3v2.4 footer flag is set and the footer is within the file
+    pub footer_bytes: Option<[u8; TAG_HEADER_SIZE]>,
     /// Tag body; absent when only the header was requested, the tag is empty, or the body does not fit in the file
     pub body:         Option<Id3v2TagBody>
 }
@@ -50,10 +52,19 @@ impl Id3v2Tag
         &self.header_bytes[6..TAG_HEADER_SIZE]
     }
 
-    /// Returns the declared tag size, excluding the header
+    /// Returns the declared tag size, excluding the header and footer
+    ///
+    /// The size is decoded from the low 7 bits of each byte; bytes violating the synchsafe format are reported
+    /// separately.
     pub fn size(&self) -> u32
     {
-        crate::id3v2::tools::decode_synchsafe_int(self.size_bytes())
+        crate::id3v2::tools::decode_synchsafe_masked(self.size_bytes())
+    }
+
+    /// Returns true if the ID3v2.4 footer flag is set
+    pub fn has_footer(&self) -> bool
+    {
+        self.version_major() == 4 && self.flags() & FLAG_FOOTER != 0
     }
 }
 
@@ -61,32 +72,30 @@ impl Id3v2Tag
 #[derive(Debug, Clone)]
 pub struct Id3v2TagBody
 {
-    /// Body length after removing tag-level unsynchronisation, when the unsynchronisation flag is set
+    /// Body length after removing ID3v2.3 tag-level unsynchronisation; ID3v2.4 undoes it per frame instead
     pub unsynchronised_len: Option<usize>,
     /// Extended header, when the flag is set and the header is valid
     pub extended_header:    Option<ExtendedHeader>,
     /// Frames in tag order
-    pub frames:             Vec<FrameEntry>,
-    /// Offset where padding or other non-frame data ends the frame list
+    pub frames:             Vec<Id3v2Frame>,
+    /// Offset where padding begins
     pub padding_offset:     Option<usize>
 }
 
-/// Location of a valid extended header
+/// A valid extended header
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtendedHeader
 {
     /// Size as declared in the extended header (ID3v2.3 excludes the size field itself, ID3v2.4 includes it)
     pub declared_size: usize,
     /// Offset of the first frame in the tag body
-    pub frames_start:  usize
-}
-
-/// One frame header found while walking the frame list
-#[derive(Debug, Clone)]
-pub enum FrameEntry
-{
-    /// A frame whose ID is defined for the tag's version, with its data and decoded content
-    Frame(Id3v2Frame),
-    /// A frame whose ID is not defined for the tag's version; only its header is kept
-    Undefined(Id3v2Frame)
+    pub frames_start:  usize,
+    /// ID3v2.4: the tag is an update of an earlier tag
+    pub is_update:     bool,
+    /// CRC-32 of the tag data, when present
+    pub crc:           Option<u32>,
+    /// ID3v2.4 tag restrictions byte, when present
+    pub restrictions:  Option<u8>,
+    /// ID3v2.3 declared padding size
+    pub padding_size:  Option<u32>
 }

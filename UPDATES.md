@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.7.0, id3v2 frame flags, unknown frames and footer, 21:20 CET)
+
+- fixed f19: id3v2.4 per-frame and tag-wide unsynchronisation are undone per frame, so following frames keep their on-disk boundaries; group, encryption and data length additions (and the id3v2.3 decompressed size) are removed before decoding instead of being read as content; compressed or encrypted frames are reported as unsupported
+- fixed f20: frame ids must be uppercase a-z and 0-9; frames defined only for the other version or not defined are kept and reported as unsupported, experimental x/y/z frames silently; embedded chap/ctoc frames follow the same rules and no longer stop at an unknown id
+- non-synchsafe frame sizes, non-zero padding, footer mismatches, padding next to a footer and inconsistent extended header contents are reported as malformed
+- top-level and embedded frames share one frame list walker (src/id3v2/walker.rs) and one format decoder (src/id3v2/frame_format.rs)
+- rationale: valid frames were split, dropped or decoded from the wrong bytes
+- version bump: 3.6.0 to 3.7.0 (MINOR - frames formerly dropped are shown, new header and footer output)
+
 ### 2026-11-06 (v3.6.0, metadata values and on-demand payloads, 20:40 CET)
 
 - fixed f15: every itunes `data` value of an item is decoded with its full 24-bit type code and locale; apple's fixed-width integer and float types are supported, unknown or implicit types are shown as binary instead of lossy text, and odd-length utf-16 is reported

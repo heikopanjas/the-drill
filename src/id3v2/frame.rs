@@ -6,6 +6,7 @@ use crate::{
     Result,
     diagnostic::DissectSession,
     id3v2::{
+        frame_format::FrameFormat,
         frames::{
             attached_picture::AttachedPictureFrame, chapter::ChapterFrame, comment::CommentFrame, table_of_contents::TableOfContentsFrame, text::TextFrame,
             unique_file_id::UniqueFileIdFrame, url::UrlFrame, user_text::UserTextFrame, user_url::UserUrlFrame
@@ -31,27 +32,6 @@ pub struct FrameContext<'a>
     pub offset:        usize,
     /// Budget and diagnostics of the current dissection
     pub session:       &'a mut DissectSession
-}
-
-impl<'a> FrameContext<'a>
-{
-    /// Creates the context for the top-level frame `frame`
-    pub fn new(version_major: u8, frame: &Id3v2Frame, session: &'a mut DissectSession) -> Self
-    {
-        Self { version_major, depth: 0, path: frame.id.clone(), offset: frame.offset.unwrap_or_default(), session }
-    }
-
-    /// Creates the context for `frame`, embedded one level below the frame of this context
-    pub fn embedded(&mut self, frame: &Id3v2Frame) -> FrameContext<'_>
-    {
-        FrameContext {
-            version_major: self.version_major,
-            depth:         self.depth + 1,
-            path:          format!("{}/{}", self.path, frame.id),
-            offset:        frame.offset.unwrap_or_default(),
-            session:       self.session
-        }
-    }
 }
 
 /// Parsed content of an ID3v2 frame
@@ -112,8 +92,10 @@ pub struct Id3v2Frame
     pub flags:   u16,
     /// Frame offset in the file (for top-level frames) or within parent frame (for embedded frames)
     pub offset:  Option<usize>,
-    /// Raw frame data content
+    /// Frame data after its format transformations were undone, without the additions after the header
     pub data:    Vec<u8>,
+    /// Format flags and the additions they introduce
+    pub format:  FrameFormat,
     /// Parsed frame content (if successfully parsed)
     pub content: Option<Id3v2FrameContent>
 }
@@ -123,7 +105,7 @@ impl Id3v2Frame
     /// Create a new ID3v2 frame with offset information
     pub fn new_with_offset(id: String, size: u32, flags: u16, offset: usize, data: Vec<u8>) -> Self
     {
-        Self { id, size, flags, offset: Some(offset), data, content: None }
+        Self { id, size, flags, offset: Some(offset), data, format: FrameFormat::default(), content: None }
     }
 
     /// Parse frame content based on frame ID
@@ -250,6 +232,11 @@ impl fmt::Display for Id3v2Frame
         if self.flags != 0
         {
             write!(f, " - Flags: 0x{:04X}", self.flags)?;
+            let format = self.format.describe();
+            if format.is_empty() == false
+            {
+                write!(f, " ({})", format.join(", "))?;
+            }
         }
 
         // Show detailed parsed content using the frame's own Display implementation
@@ -268,22 +255,6 @@ impl fmt::Display for Id3v2Frame
                 {
                     writeln!(f)?;
                 }
-            }
-        }
-        else
-        {
-            // Fallback for unparsed content
-            if let Some(text) = self.get_text()
-            {
-                if text.is_empty() == false
-                {
-                    write!(f, " - Text: \"{}\"", text)?;
-                }
-            }
-            else if let Some(url) = self.get_url() &&
-                !url.is_empty()
-            {
-                write!(f, " - URL: \"{}\"", url)?;
             }
         }
 

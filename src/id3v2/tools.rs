@@ -2,15 +2,7 @@ use std::io::{ErrorKind, SeekFrom, Write};
 
 use anyhow::{Context, anyhow};
 
-use crate::{
-    Result,
-    diagnostic::DiagnosticKind,
-    id3v2::{
-        frame::{FrameContext, Id3v2Frame},
-        tag::TAG_HEADER_SIZE
-    },
-    media_dissector::ReadSeek
-};
+use crate::{Result, id3v2::tag::TAG_HEADER_SIZE, media_dissector::ReadSeek};
 
 /// Get a human-readable description for an ID3v2 frame ID (unified for v2.3 and v2.4)
 pub fn get_frame_description(frame_id: &str) -> &'static str
@@ -186,16 +178,74 @@ pub fn check_tag_fits(file_len: u64, tag_size: u32) -> Result<()>
     Ok(())
 }
 
-/// Decode a synchsafe integer (7 bits per byte) as used in ID3v2
-pub fn decode_synchsafe_int(bytes: &[u8]) -> u32
+/// Decodes a synchsafe integer, in which every byte carries 7 bits, from the low 7 bits of each byte
+///
+/// Use [`decode_synchsafe_int`] unless invalid bytes are reported separately.
+pub fn decode_synchsafe_masked(bytes: &[u8]) -> u32
 {
-    if bytes.len() >= 4
+    bytes.iter().fold(0, |value, &byte| (value << 7) | u32::from(byte & 0x7F))
+}
+
+/// Decodes a 4-byte synchsafe integer, in which every byte carries 7 bits
+///
+/// # Errors
+///
+/// Returns an error if a byte has its most significant bit set, which the synchsafe format forbids
+pub fn decode_synchsafe_int(bytes: &[u8]) -> Result<u32>
+{
+    if let Some(byte) = bytes.iter().find(|&&byte| byte & 0x80 != 0)
     {
-        ((bytes[0] & 0x7F) as u32) << 21 | ((bytes[1] & 0x7F) as u32) << 14 | ((bytes[2] & 0x7F) as u32) << 7 | (bytes[3] & 0x7F) as u32
+        return Err(anyhow!("synchsafe integer {:02X?} has byte 0x{:02X} with its most significant bit set", bytes, byte));
+    }
+    Ok(decode_synchsafe_masked(bytes))
+}
+
+/// How a syntactically valid frame ID relates to the defined frames of a version
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameIdStatus
+{
+    /// Defined for this version
+    Defined,
+    /// Experimental frame (`X`, `Y` or `Z` prefix), free for everyone to use
+    Experimental,
+    /// Defined only for the other ID3v2 version
+    OtherVersion,
+    /// Not defined by any supported version
+    Undefined
+}
+
+/// Returns true if `id` is a syntactically valid frame ID: four characters from `A`-`Z` and `0`-`9`
+pub fn is_frame_id(id: &[u8]) -> bool
+{
+    id.len() == 4 && id.iter().all(|&byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
+/// Classifies a syntactically valid frame ID for `version_major`
+pub fn frame_id_status(id: &str, version_major: u8) -> FrameIdStatus
+{
+    let other_version = if version_major == 4
+    {
+        3
     }
     else
     {
-        0
+        4
+    };
+    if is_valid_frame_for_version(id, version_major) == true
+    {
+        FrameIdStatus::Defined
+    }
+    else if id.starts_with(['X', 'Y', 'Z']) == true
+    {
+        FrameIdStatus::Experimental
+    }
+    else if is_valid_frame_for_version(id, other_version) == true
+    {
+        FrameIdStatus::OtherVersion
+    }
+    else
+    {
+        FrameIdStatus::Undefined
     }
 }
 
@@ -268,90 +318,6 @@ pub fn is_valid_frame_for_version(frame_id: &str, version_major: u8) -> bool
     }
 }
 
-/// Parse embedded frames from raw frame data
-///
-/// Used by both CHAP and CTOC frames to parse their embedded sub-frames. `parent` is the context of the frame that
-/// contains `frame_data`; the sub-frames are decoded one level deeper. Parsing stops with a limit diagnostic when the
-/// embedding depth, node or retained-byte limit is reached; the parent keeps its raw data. Sub-frames whose content
-/// cannot be decoded are kept with their raw data and reported as malformed.
-pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Vec<Id3v2Frame>
-{
-    let max_depth = parent.session.budget.limits().max_embedded_frame_depth;
-    if parent.depth >= max_depth
-    {
-        let message = format!("Embedded frame depth limit of {} reached; deeper sub-frames are not decoded", max_depth);
-        parent.session.limit_exceeded(&parent.path, parent.offset as u64, message);
-        return Vec::new();
-    }
-
-    let version_major = parent.version_major;
-    let mut embedded_frames = Vec::new();
-    let mut pos = 0;
-
-    while pos + 10 <= frame_data.len()
-    {
-        // Try to parse a sub-frame
-        let frame_id = String::from_utf8_lossy(&frame_data[pos..pos + 4]).to_string();
-
-        // Check if we've reached padding or end of data
-        if frame_id.starts_with('\0') || !frame_id.chars().all(|c| c.is_ascii_alphanumeric())
-        {
-            break;
-        }
-
-        // Validate frame ID for the given version
-        if is_valid_frame_for_version(&frame_id, version_major) == false
-        {
-            break;
-        }
-
-        // Parse frame size based on ID3v2 version
-        let frame_size = if version_major == 4
-        {
-            // ID3v2.4 uses synchsafe integers
-            decode_synchsafe_int(&frame_data[pos + 4..pos + 8])
-        }
-        else
-        {
-            // ID3v2.3 uses big-endian integers
-            u32::from_be_bytes([frame_data[pos + 4], frame_data[pos + 5], frame_data[pos + 6], frame_data[pos + 7]])
-        };
-
-        let frame_flags = u16::from_be_bytes([frame_data[pos + 8], frame_data[pos + 9]]);
-
-        // Ensure we have enough data for the complete frame and the budget to retain it
-        if pos + 10 + frame_size as usize > frame_data.len()
-        {
-            break;
-        }
-        if let Err(error) = parent.session.budget.charge_node().and_then(|()| parent.session.budget.charge_bytes(u64::from(frame_size)))
-        {
-            parent.session.limit_exceeded(&parent.path, parent.offset as u64, error);
-            break;
-        }
-
-        // Extract frame data
-        let data = frame_data[pos + 10..pos + 10 + frame_size as usize].to_vec();
-
-        // Create the embedded frame with relative offset within the parent frame
-        let mut embedded_frame = Id3v2Frame::new_with_offset(frame_id, frame_size, frame_flags, pos, data);
-
-        // Parse the embedded frame content for rich display; on failure the frame keeps its raw data
-        let mut context = parent.embedded(&embedded_frame);
-        if let Err(error) = embedded_frame.parse_content(&mut context)
-        {
-            context.session.report.push(DiagnosticKind::Malformed, &context.path, pos as u64, error);
-        }
-
-        embedded_frames.push(embedded_frame);
-
-        // Move to next frame
-        pos += 10 + frame_size as usize;
-    }
-
-    embedded_frames
-}
-
 /// Display frame header information with customizable indentation
 /// This function provides unified frame header display for both top-level and embedded frames
 pub fn display_frame_header(output: &mut dyn Write, frame: &crate::id3v2::frame::Id3v2Frame, indentation: &str) -> std::io::Result<()>
@@ -409,97 +375,6 @@ pub fn display_frame_header(output: &mut dyn Write, frame: &crate::id3v2::frame:
 mod tests
 {
     use super::*;
-    use crate::{
-        diagnostic::DissectSession,
-        id3v2::frame::Id3v2FrameContent,
-        limits::{Budget, DissectLimits},
-        test_fixtures::{chap_payload, ctoc_payload, id3_frame}
-    };
-
-    /// Builds `levels` alternately nested CHAP and CTOC frames around one TIT2 frame
-    fn nested_frames(levels: usize) -> Vec<u8>
-    {
-        let mut frame = id3_frame(4, b"TIT2", b"\x03deep");
-        for level in 0..levels
-        {
-            frame = if level % 2 == 0
-            {
-                id3_frame(4, b"CHAP", &chap_payload(&frame))
-            }
-            else
-            {
-                id3_frame(4, b"CTOC", &ctoc_payload(&frame))
-            };
-        }
-        frame
-    }
-
-    /// Returns the sub-frames of a decoded CHAP or CTOC frame
-    fn sub_frames(frame: &Id3v2Frame) -> &[Id3v2Frame]
-    {
-        match &frame.content
-        {
-            | Some(Id3v2FrameContent::Chapter(chapter)) => &chapter.sub_frames,
-            | Some(Id3v2FrameContent::TableOfContents(toc)) => &toc.sub_frames,
-            | _ => &[]
-        }
-    }
-
-    /// Decodes `bytes` as embedded frames of a top-level CHAP frame and returns the frames and the limit diagnostics
-    fn decode(bytes: &[u8], limits: DissectLimits) -> (Vec<Id3v2Frame>, Vec<String>)
-    {
-        let mut session = DissectSession { budget: Budget::new(limits), ..DissectSession::default() };
-        let parent = Id3v2Frame::new_with_offset("CHAP".to_string(), 0, 0, 0, Vec::new());
-        let frames = parse_embedded_frames(bytes, &mut FrameContext::new(4, &parent, &mut session));
-        let notices = session.report.diagnostics().iter().map(|diagnostic| diagnostic.message.clone()).collect();
-        (frames, notices)
-    }
-
-    /// Returns the number of nested frame levels below and including `frames`
-    fn depth(frames: &[Id3v2Frame]) -> usize
-    {
-        frames.iter().map(|frame| 1 + depth(sub_frames(frame))).max().unwrap_or(0)
-    }
-
-    #[test]
-    fn test_nesting_within_limit_is_fully_decoded()
-    {
-        // Three container levels plus TIT2 put TIT2 at embedding depth 4, the default limit
-        let (frames, notices) = decode(&nested_frames(3), DissectLimits::default());
-        assert_eq!(depth(&frames), 4);
-        assert!(notices.is_empty());
-    }
-
-    #[test]
-    fn test_nesting_beyond_limit_stops_with_notice()
-    {
-        let (frames, notices) = decode(&nested_frames(50), DissectLimits::default());
-        assert_eq!(depth(&frames), DissectLimits::default().max_embedded_frame_depth);
-        assert_eq!(notices.len(), 1);
-    }
-
-    #[test]
-    fn test_wide_siblings_stop_at_node_limit()
-    {
-        let mut siblings = Vec::new();
-        for _ in 0..10
-        {
-            siblings.extend(id3_frame(4, b"TIT2", b"\x03x"));
-        }
-        let (frames, notices) = decode(&siblings, DissectLimits { max_nodes: 3, ..DissectLimits::default() });
-        assert_eq!(frames.len(), 3);
-        assert_eq!(notices.len(), 1);
-    }
-
-    #[test]
-    fn test_retained_bytes_stop_at_limit()
-    {
-        let mut siblings = id3_frame(4, b"TIT2", b"\x03abcde");
-        siblings.extend(id3_frame(4, b"TIT2", b"\x03fghij"));
-        let (frames, notices) = decode(&siblings, DissectLimits { max_retained_bytes: 10, ..DissectLimits::default() });
-        assert_eq!(frames.len(), 1);
-        assert_eq!(notices.len(), 1);
-    }
 
     #[test]
     fn test_check_tag_fits_rejects_sizes_beyond_file()
@@ -508,5 +383,27 @@ mod tests
         assert!(check_tag_fits(110, 101).is_err());
         assert!(check_tag_fits(20, 0x0FFF_FFFF).is_err());
         assert!(check_tag_fits(5, 0).is_ok());
+    }
+
+    #[test]
+    fn test_synchsafe_decoding()
+    {
+        assert_eq!(decode_synchsafe_int(&[0, 0, 1, 0]).unwrap(), 128);
+        assert_eq!(decode_synchsafe_int(&[0x7F, 0x7F, 0x7F, 0x7F]).unwrap(), 0x0FFF_FFFF);
+        assert!(decode_synchsafe_int(&[0, 0, 0, 0x80]).is_err());
+        assert_eq!(decode_synchsafe_masked(&[0, 0, 0, 0x81]), 1);
+    }
+
+    #[test]
+    fn test_frame_id_syntax_and_status()
+    {
+        assert!(is_frame_id(b"TIT2") && is_frame_id(b"XYZ1"));
+        assert!(is_frame_id(b"tit2") == false && is_frame_id(b"TI T") == false && is_frame_id(b"\0\0\0\0") == false);
+
+        assert_eq!(frame_id_status("TIT2", 4), FrameIdStatus::Defined);
+        assert_eq!(frame_id_status("XABC", 4), FrameIdStatus::Experimental);
+        assert_eq!(frame_id_status("TYER", 4), FrameIdStatus::OtherVersion);
+        assert_eq!(frame_id_status("TDRC", 3), FrameIdStatus::OtherVersion);
+        assert_eq!(frame_id_status("ABCD", 4), FrameIdStatus::Undefined);
     }
 }

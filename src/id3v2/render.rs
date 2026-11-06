@@ -9,7 +9,7 @@ use crate::{
     id3v2::{
         frame::{Id3v2Frame, Id3v2FrameContent},
         frames::chapter::{display_embedded_frame_with_dump, format_timestamp},
-        tag::{FLAG_EXPERIMENTAL, FLAG_EXTENDED_HEADER, FLAG_FOOTER, FLAG_UNSYNCHRONISATION, FrameEntry, Id3v2Tag, Id3v2TagBody},
+        tag::{FLAG_EXPERIMENTAL, FLAG_EXTENDED_HEADER, FLAG_FOOTER, FLAG_UNSYNCHRONISATION, Id3v2Tag, Id3v2TagBody},
         tools::display_frame_header
     }
 };
@@ -59,6 +59,10 @@ fn render_header(tag: &Id3v2Tag, out: &mut dyn Write) -> Result<()>
 
     let size = tag.size();
     writeln!(out, "  Tag Size: {} bytes", size)?;
+    if let Some(footer) = &tag.footer_bytes
+    {
+        writeln!(out, "  Footer bytes: [{}]", hex(footer))?;
+    }
     if size > 100_000_000
     {
         writeln!(out, "  WARNING: Extremely large tag size (> 100MB), verify file integrity")?;
@@ -86,6 +90,10 @@ fn render_body(tag: &Id3v2Tag, body: &Id3v2TagBody, options: &DissectOptions, ou
         writeln!(out, "  Unsynchronization detected - removing sync bytes")?;
         writeln!(out, "  After unsynchronization removal: {} bytes", len)?;
     }
+    else if tag.flags() & FLAG_UNSYNCHRONISATION != 0
+    {
+        writeln!(out, "  Unsynchronization flag set - undone per frame")?;
+    }
 
     writeln!(out, "\nID3v2.{} Frames:", version)?;
 
@@ -96,24 +104,29 @@ fn render_body(tag: &Id3v2Tag, body: &Id3v2TagBody, options: &DissectOptions, ou
         {
             writeln!(out, "  Extended header size: {} bytes", extended_header.declared_size)?;
             writeln!(out, "  Frame data starts at offset: {}", extended_header.frames_start)?;
+            if extended_header.is_update == true
+            {
+                writeln!(out, "  Tag is an update of an earlier tag")?;
+            }
+            if let Some(crc) = extended_header.crc
+            {
+                writeln!(out, "  CRC-32: 0x{:08X}", crc)?;
+            }
+            if let Some(restrictions) = extended_header.restrictions
+            {
+                writeln!(out, "  Restrictions: 0x{:02X}", restrictions)?;
+            }
+            if let Some(padding_size) = extended_header.padding_size
+            {
+                writeln!(out, "  Declared padding: {} bytes", padding_size)?;
+            }
         }
     }
 
-    for entry in &body.frames
+    for frame in &body.frames
     {
-        match entry
-        {
-            | FrameEntry::Undefined(frame) =>
-            {
-                display_frame_header(out, frame, "    ")?;
-                writeln!(out)?;
-            }
-            | FrameEntry::Frame(frame) =>
-            {
-                display_frame_header(out, frame, "    ")?;
-                render_frame(frame, options, out)?;
-            }
-        }
+        display_frame_header(out, frame, "    ")?;
+        render_frame(frame, options, out)?;
     }
 
     if let Some(offset) = body.padding_offset
