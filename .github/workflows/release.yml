@@ -28,9 +28,40 @@ jobs:
           fi
           echo "Verified: tag is on main branch"
 
+      - name: Verify tag matches the Cargo.toml version
+        shell: bash
+        run: |
+          cargo_version=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f 2)
+          if [ "v${cargo_version}" != "${GITHUB_REF_NAME}" ]; then
+              echo "Error: tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${cargo_version}"
+              exit 1
+          fi
+          echo "Verified: tag matches Cargo.toml version ${cargo_version}"
+
+  check:
+    name: Check, Lint and Test
+    needs: verify-branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Installs the toolchain and components pinned in rust-toolchain.toml
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
   build:
     name: Build Release Binaries
-    needs: verify-branch
+    needs: check
     strategy:
       matrix:
         include:
@@ -49,7 +80,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
+        run: rustup toolchain install
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
 
       - name: Add macOS targets
         if: matrix.os == 'macos-latest'
@@ -68,13 +102,13 @@ jobs:
 
       - name: Build binary (Linux/Windows)
         if: matrix.target != 'universal-apple-darwin'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Build universal binary (macOS)
         if: matrix.target == 'universal-apple-darwin'
         run: |
-          cargo build --release --target x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
           lipo -create -output the-drill-universal \
               target/x86_64-apple-darwin/release/the-drill \
               target/aarch64-apple-darwin/release/the-drill

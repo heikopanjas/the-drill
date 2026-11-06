@@ -1,0 +1,6 @@
+# Nightly is required because .rustfmt.toml uses unstable rustfmt options. A dated pin keeps
+# formatting and newly added Clippy lints from changing underneath CI; bump it deliberately.
+[toolchain]
+channel = "nightly-2026-10-31"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
