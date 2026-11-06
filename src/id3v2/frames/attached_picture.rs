@@ -3,7 +3,7 @@ use std::fmt;
 /// Attached Picture Frame (APIC)
 ///
 /// Structure: Text encoding + MIME type + Picture type + Description + Picture data
-use crate::id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, get_terminator_length, is_null_terminator};
+use crate::id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length};
 
 #[derive(Debug, Clone)]
 pub struct AttachedPictureFrame
@@ -26,52 +26,20 @@ impl AttachedPictureFrame
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;
-        let mut pos = 1;
 
         // MIME type (null-terminated, ISO-8859-1)
-        let mime_start = pos;
-        while pos < data.len() && data[pos] != 0
-        {
-            pos += 1;
-        }
-        if pos >= data.len()
-        {
-            return Err("Picture frame MIME type not null-terminated".to_string());
-        }
-        let mime_type = decode_iso88591_string(&data[mime_start..pos]);
-        pos += 1; // Skip null terminator
+        let mime_data = &data[1..];
+        let mime_len = find_terminator_offset(mime_data, TextEncoding::Iso88591).ok_or("Picture frame MIME type not null-terminated")?;
+        let mime_type = decode_iso88591_string(&mime_data[..mime_len]);
 
         // Picture type (1 byte)
-        if pos >= data.len()
-        {
-            return Err("Picture frame missing picture type".to_string());
-        }
-        let picture_type = data[pos];
-        pos += 1;
+        let picture_type = *mime_data.get(mime_len + 1).ok_or("Picture frame missing picture type")?;
 
-        // Description (null-terminated, according to encoding)
-        let desc_start = pos;
-        let terminator_len = get_terminator_length(encoding);
-
-        // Find description terminator
-        while pos + terminator_len <= data.len()
-        {
-            if is_null_terminator(&data[pos..pos + terminator_len], encoding)
-            {
-                break;
-            }
-            pos += 1;
-        }
-        if pos + terminator_len > data.len()
-        {
-            return Err("Picture frame description not properly terminated".to_string());
-        }
-
-        let description = decode_text_with_encoding_simple(&data[desc_start..pos], encoding)?;
-        pos += terminator_len; // Skip terminator
-
-        // Picture data (rest of the frame)
-        let picture_data = data[pos..].to_vec();
+        // Description (null-terminated according to encoding), followed by the picture data
+        let description_data = &mime_data[mime_len + 2..];
+        let description_len = find_terminator_offset(description_data, encoding).ok_or("Picture frame description not properly terminated")?;
+        let description = decode_text_with_encoding_simple(&description_data[..description_len], encoding)?;
+        let picture_data = description_data[description_len + get_terminator_length(encoding)..].to_vec();
 
         Ok(AttachedPictureFrame { encoding, mime_type, picture_type, description, picture_data })
     }
@@ -120,5 +88,49 @@ impl fmt::Display for AttachedPictureFrame
         }
         writeln!(f, "Data size: {} bytes", self.picture_data.len())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// Builds an APIC payload from its parts
+    fn apic_payload(encoding: u8, description: &[u8], picture: &[u8]) -> Vec<u8>
+    {
+        let mut data = vec![encoding];
+        data.extend(b"image/png\0");
+        data.push(3);
+        data.extend(description);
+        data.extend(picture);
+        data
+    }
+
+    #[test]
+    fn test_parse_utf16_description_followed_by_binary_picture()
+    {
+        let data = apic_payload(1, &[0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00], &[0x00, 0x89, 0x50]);
+        let frame = AttachedPictureFrame::parse(&data).unwrap();
+        assert_eq!(frame.mime_type, "image/png");
+        assert_eq!(frame.picture_type, 3);
+        assert_eq!(frame.description, "A");
+        assert_eq!(frame.picture_data, [0x00, 0x89, 0x50]);
+    }
+
+    #[test]
+    fn test_parse_iso_description()
+    {
+        let frame = AttachedPictureFrame::parse(&apic_payload(0, b"cover\0", &[0xFF, 0xD8])).unwrap();
+        assert_eq!(frame.description, "cover");
+        assert_eq!(frame.picture_data, [0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn test_parse_unterminated_parts_error()
+    {
+        assert!(AttachedPictureFrame::parse(&apic_payload(1, &[0xFF, 0xFE, 0x41, 0x00], &[])).is_err());
+        assert!(AttachedPictureFrame::parse(&[0, b'i', b'm']).is_err());
+        assert!(AttachedPictureFrame::parse(&[0, b'i', 0]).is_err());
     }
 }

@@ -46,3 +46,18 @@ impl fmt::Display for UserTextFrame
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_parse_utf16_txxx_keeps_description_and_value()
+    {
+        let data = [0x01, 0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x42, 0x00];
+        let frame = UserTextFrame::parse(&data).unwrap();
+        assert_eq!(frame.description, "A");
+        assert_eq!(frame.value, "B");
+    }
+}

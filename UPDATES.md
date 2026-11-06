@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.2, id3v2 utf-16 terminator alignment, 14:05 CET)
+
+- fixed f17: utf-16 null terminators are only recognized on two-byte boundaries counted from the string start, so txxx, wxxx, comm, uslt and apic descriptions no longer split at the wrong byte
+- added a single terminator scanner shared by all callers and removed the separate byte-wise loop in apic
+- find_text_terminator now returns its split directly because it cannot fail
+- added 12 tests, including the review's id3-utf16 probe and a surrogate pair with unaligned zero bytes
+- rationale: valid utf-16 frames lost their description and value without any diagnostic
+- version bump: 3.0.1 to 3.0.2 (PATCH - bug fix)
+
 ### 2026-11-06 (v3.0.1, crash guards and lib foundation, 13:46 CET)
 
 - fixed the two strict clippy failures (`needless_bool`, `chunks_exact` with constant size) that kept CI red

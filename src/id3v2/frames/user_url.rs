@@ -32,7 +32,7 @@ impl UserUrlFrame
         let text_data = &data[1..];
 
         // Find the null terminator for description
-        let (description_bytes, url_bytes) = find_text_terminator(text_data, encoding)?;
+        let (description_bytes, url_bytes) = find_text_terminator(text_data, encoding);
         let description = decode_text_with_encoding_simple(description_bytes, encoding)?;
 
         // URL is always ISO-8859-1

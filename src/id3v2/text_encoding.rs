@@ -65,67 +65,20 @@ impl fmt::Display for TextEncoding
 pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<(String, Vec<String>), String>
 {
     let mut strings = Vec::new();
-    let mut pos = 0;
-    let terminator_len = get_terminator_length(encoding);
+    let mut remaining = data;
 
-    while pos < data.len()
+    while remaining.is_empty() == false
     {
-        // Find next terminator
-        let start = pos;
-        let mut found_terminator = false;
-
-        while pos + terminator_len <= data.len()
+        let (segment, rest) = find_text_terminator(remaining, encoding);
+        let text = decode_text_with_encoding_simple(segment, encoding)?;
+        if text.is_empty() == false
         {
-            if is_null_terminator(&data[pos..pos + terminator_len], encoding)
-            {
-                found_terminator = true;
-                break;
-            }
-            // For UTF-16, move by 2 bytes to stay aligned, for single-byte encodings move by 1
-            match encoding
-            {
-                | TextEncoding::Utf16Bom | TextEncoding::Utf16Be => pos += 2,
-                | _ => pos += 1
-            }
+            strings.push(text);
         }
-
-        if start < pos
-        {
-            let text = decode_text_with_encoding_simple(&data[start..pos], encoding)?;
-            if text.is_empty() == false
-            {
-                strings.push(text);
-            }
-        }
-
-        if found_terminator
-        {
-            // Skip terminator
-            pos += terminator_len;
-        }
-        else
-        {
-            // No terminator found, include remaining data if any
-            if pos < data.len()
-            {
-                let text = decode_text_with_encoding_simple(&data[pos..], encoding)?;
-                if text.is_empty() == false
-                {
-                    strings.push(text);
-                }
-            }
-            break;
-        }
+        remaining = rest;
     }
 
-    let primary_text = if strings.is_empty()
-    {
-        String::new()
-    }
-    else
-    {
-        strings[0].clone()
-    };
+    let primary_text = strings.first().cloned().unwrap_or_default();
 
     Ok((primary_text, strings))
 }
@@ -144,29 +97,33 @@ pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> 
 /// Split text data into two parts at first null terminator
 pub fn split_terminated_text(data: &[u8], encoding: TextEncoding) -> Result<(String, String), String>
 {
-    let (first_bytes, second_bytes) = find_text_terminator(data, encoding)?;
+    let (first_bytes, second_bytes) = find_text_terminator(data, encoding);
     let first = decode_text_with_encoding_simple(first_bytes, encoding)?;
     let second = decode_text_with_encoding_simple(second_bytes, encoding)?;
     Ok((first, second))
 }
 
-/// Find first null terminator and split data
-pub fn find_text_terminator(data: &[u8], encoding: TextEncoding) -> Result<(&[u8], &[u8]), String>
+/// Split data at the first null terminator, excluding the terminator from both parts
+///
+/// Without a terminator, all data is returned as the first part and the second part is empty.
+pub fn find_text_terminator(data: &[u8], encoding: TextEncoding) -> (&[u8], &[u8])
 {
-    let terminator_len = get_terminator_length(encoding);
-    let mut pos = 0;
-
-    while pos + terminator_len <= data.len()
+    match find_terminator_offset(data, encoding)
     {
-        if is_null_terminator(&data[pos..pos + terminator_len], encoding)
-        {
-            return Ok((&data[0..pos], &data[pos + terminator_len..]));
-        }
-        pos += 1;
+        | Some(offset) => (&data[..offset], &data[offset + get_terminator_length(encoding)..]),
+        | None => (data, &[])
     }
+}
 
-    // No terminator found, treat all data as first part
-    Ok((data, &[]))
+/// Find the byte offset of the first null terminator in `data`
+///
+/// The scan advances in whole code units from the start of `data`, so a UTF-16 terminator is only recognized on
+/// a two-byte boundary. An unaligned `00 00` pair, such as the high byte of little-endian `A` followed by the low
+/// byte of a terminator, is not a terminator.
+pub fn find_terminator_offset(data: &[u8], encoding: TextEncoding) -> Option<usize>
+{
+    let unit = get_terminator_length(encoding);
+    data.chunks_exact(unit).position(|code_unit| code_unit.iter().all(|&byte| byte == 0)).map(|index| index * unit)
 }
 
 /// Get null terminator length for encoding
@@ -176,16 +133,6 @@ pub fn get_terminator_length(encoding: TextEncoding) -> usize
     {
         | TextEncoding::Iso88591 | TextEncoding::Utf8 => 1,
         | TextEncoding::Utf16Bom | TextEncoding::Utf16Be => 2
-    }
-}
-
-/// Check if bytes represent null terminator for encoding
-pub fn is_null_terminator(bytes: &[u8], encoding: TextEncoding) -> bool
-{
-    match encoding
-    {
-        | TextEncoding::Iso88591 | TextEncoding::Utf8 => !bytes.is_empty() && bytes[0] == 0,
-        | TextEncoding::Utf16Bom | TextEncoding::Utf16Be => bytes.len() >= 2 && bytes[0] == 0 && bytes[1] == 0
     }
 }
 
@@ -252,4 +199,69 @@ pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String
     }
 
     String::from_utf16(&utf16_chars).map_err(|_| "Invalid UTF-16 sequence".to_string())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_split_utf16_le_ignores_unaligned_zero_pair()
+    {
+        // Review probe id3-utf16: "A" little-endian is `41 00`, so `00 00` at offset 3 is not a terminator
+        let data = [0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x42, 0x00];
+        assert_eq!(split_terminated_text(&data, TextEncoding::Utf16Bom).unwrap(), ("A".to_string(), "B".to_string()));
+    }
+
+    #[test]
+    fn test_split_utf16_be_with_bom()
+    {
+        let data = [0xFE, 0xFF, 0x00, 0x41, 0x00, 0x00, 0xFE, 0xFF, 0x00, 0x42];
+        assert_eq!(split_terminated_text(&data, TextEncoding::Utf16Bom).unwrap(), ("A".to_string(), "B".to_string()));
+    }
+
+    #[test]
+    fn test_split_utf16_empty_description()
+    {
+        let data = [0x00, 0x00, 0x00, 0x42];
+        assert_eq!(split_terminated_text(&data, TextEncoding::Utf16Be).unwrap(), (String::new(), "B".to_string()));
+    }
+
+    #[test]
+    fn test_split_utf16_surrogate_pair_before_terminator()
+    {
+        // "A" followed by U+10000 (D800 DC00) little-endian contains several unaligned zero pairs
+        let data = [0xFF, 0xFE, 0x41, 0x00, 0x00, 0xD8, 0x00, 0xDC, 0x00, 0x00, 0xFF, 0xFE, 0x42, 0x00];
+        assert_eq!(split_terminated_text(&data, TextEncoding::Utf16Bom).unwrap(), ("A\u{10000}".to_string(), "B".to_string()));
+    }
+
+    #[test]
+    fn test_split_single_byte_encodings()
+    {
+        assert_eq!(split_terminated_text(b"desc\0value", TextEncoding::Utf8).unwrap(), ("desc".to_string(), "value".to_string()));
+        assert_eq!(split_terminated_text(b"\0value", TextEncoding::Iso88591).unwrap(), (String::new(), "value".to_string()));
+    }
+
+    #[test]
+    fn test_find_text_terminator_without_terminator_returns_all_data()
+    {
+        let data = [0x41, 0x00, 0x00];
+        assert_eq!(find_text_terminator(&data, TextEncoding::Utf16Be), (&data[..], &[][..]));
+    }
+
+    #[test]
+    fn test_decode_multiple_utf16_strings_stays_aligned()
+    {
+        let data = [0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x42, 0x00, 0x00, 0x00];
+        let (primary, strings) = decode_text_with_encoding(&data, TextEncoding::Utf16Bom).unwrap();
+        assert_eq!(primary, "A");
+        assert_eq!(strings, ["A", "B"]);
+    }
+
+    #[test]
+    fn test_decode_odd_length_utf16_errors()
+    {
+        assert!(decode_text_with_encoding(&[0x00, 0x41, 0x00], TextEncoding::Utf16Be).is_err());
+    }
 }

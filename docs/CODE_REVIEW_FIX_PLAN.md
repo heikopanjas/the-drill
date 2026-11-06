@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; steps 00 and 01 implemented (v3.0.1), remaining items pending.
+Status: review complete; steps 00, 01 (v3.0.1) and 10a (v3.0.2) implemented, remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -634,7 +634,12 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   type/locale/raw bytes, implement keys/indexed ilst, and bounded artwork previews.
   Acceptance: multi-value/localized/custom metadata and >1 MiB artwork remain
   informative with explicit omission notices. Depends on 05/07.
-- [ ] **10 — ID3v2 correctness (F17–F20).** Separate patches for UTF-16 alignment,
+- [ ] **10 — ID3v2 correctness (F17–F20).** Sub-patch status: [x] 10a UTF-16
+  alignment (F17, v3.0.2): one `find_terminator_offset` scanner advances in whole
+  code units and is used by TXXX, WXXX, COMM/USLT, multi-value text and APIC;
+  [ ] 10b extended header (F18); [ ] 10c–f (F19/F20). Required-terminator
+  diagnostics and BOM rules stay with 10c–f/F13. Original step text follows.
+  Separate patches for UTF-16 alignment,
   extended-header sizes, frame flags/unsync, unknown IDs, synchsafe validation and
   footers. Acceptance: both versions and nested cases have paired golden fixtures;
   transformed input retains the following frame boundary. Depends on 02/04.
