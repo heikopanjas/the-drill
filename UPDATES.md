@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.14.1, dedicated fuzzing pass, 18:38 CET)
+
+- ran all three fuzz targets for 30 minutes each with four workers (40 million isobmff, 29 million any-format and 85 million id3v2 inputs): no crash, timeout or out-of-memory
+- seeded the isobmff and any-format targets with the real-world fixtures of steps 12 to 14 and a dictionary of all 270 named box types; the grown corpus covers every new box family
+- added fuzz/run.sh with a 10 second timeout and a 1 gib allocation limit, and fuzz/isobmff.dict; with these limits the step 12 build fails at once on the trun count input fixed in 3.12.0, which libfuzzer's default limits let through
+- rationale: dedicated fuzzing step after the review fixes, replacing the per-step runs
+- version: unchanged at 3.14.1 (fuzzing tooling and documentation only)
+
 ### 2026-11-06 (v3.14.1, conventions cleanup, 18:03 CET)
 
 - applied the remaining conventions to older code: explicit boolean comparisons, require! for function-entry guards in the id3v2 frame decoders, # Errors sections on every public function returning Result, doc comments moved from use lines to their types, and an explicit import list instead of content::*

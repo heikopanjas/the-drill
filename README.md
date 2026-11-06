@@ -402,12 +402,16 @@ The `fuzz/` crate holds libFuzzer targets for both dissectors. It needs a nightl
 
 ```bash
 cargo fuzz list
-cargo fuzz run dissect_isobmff -- -max_total_time=300
-cargo fuzz run dissect_id3v2 -- -max_total_time=300
-cargo fuzz run dissect_any -- -max_total_time=300
+fuzz/run.sh dissect_isobmff 1800 path/to/media/samples
+fuzz/run.sh dissect_any 1800
+fuzz/run.sh dissect_id3v2 1800
 ```
 
-Crashing inputs are written to `fuzz/artifacts/`; add each one as a regression test before fixing it.
+`fuzz/run.sh` runs a target with four worker processes for the given number of seconds (default 300). It treats an
+input that runs longer than 10 seconds or allocates more than 1 GiB as a failure, not only panics, and gives the
+ISOBMFF targets a dictionary of all named box types (`fuzz/isobmff.dict`). An optional directory of real media files
+is used as extra seed input. Crashing inputs are written to `fuzz/artifacts/`; add each one as a regression test before
+fixing it.
 
 ## Dependencies
 

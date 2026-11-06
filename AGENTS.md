@@ -243,7 +243,7 @@ See skill: `git-workflow`
 - Fixtures: Build synthetic inputs with `src/test_fixtures.rs`; integration tests include it via `#[path = "../src/test_fixtures.rs"] mod fixtures;`. Never commit private media
 - CLI: `tests/cli.rs` runs the built binary and checks standard output, diagnostics on standard error, and exit status
 - Robustness: `tests/robustness.rs` runs proptest properties (arbitrary and mutated input must not panic) through `dissect_source` and rendering into `io::sink()`
-- Fuzzing: `fuzz/` contains cargo-fuzz targets (`dissect_any`, `dissect_isobmff`, `dissect_id3v2`); run manually after walker or decoder changes, and turn every crash into a regression test
+- Fuzzing: `fuzz/` contains cargo-fuzz targets (`dissect_any`, `dissect_isobmff`, `dissect_id3v2`); run them with `fuzz/run.sh <target> [seconds] [seed directory]`, which sets the allocation and time limits that catch count-driven allocations and slow inputs (libFuzzer's defaults do not), after walker or decoder changes, and turn every failure into a regression test. Regenerate `fuzz/isobmff.dict` after adding box names (command in `fuzz/run.sh`)
 - Test coverage requirements: No explicit numeric threshold documented; ensure changed behavior is validated appropriately
 - Testing framework: Rust built-in test framework via `cargo test`
 

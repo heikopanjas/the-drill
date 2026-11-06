@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) and step 15 (v3.14.1) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) and step 15 (v3.14.1) done; dedicated fuzzing pass done (see the note after step 16); remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -915,6 +915,18 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   strategy, and gate release commits on format/lint/tests across supported OSes.
   Acceptance: published examples match CLI output; release/tag/version rules are
   validated. Correct inaccurate claims early; update final coverage after features.
+
+**Dedicated fuzzing pass (after step 15, no version change).** All three cargo-fuzz
+targets ran for 30 minutes each with four workers: 40 million ISOBMFF inputs,
+29 million any-format inputs and 85 million ID3v2 inputs, without a crash,
+timeout or out-of-memory. Seeds were the real-world fixtures of steps 12-14
+(fragments, CENC, HEIC/AVIF, codec configurations, a timecode MOV) and a
+dictionary of all 270 named box types; the grown corpus contains hundreds of
+inputs with each new box family. Inputs that run longer than 10 seconds or
+allocate more than 1 GiB count as failures: with these limits the step-12 build
+fails at once on the 50-byte `trun` input fixed in 3.12.0, which libFuzzer's
+default limits let through as merely slow. `fuzz/run.sh` and `fuzz/isobmff.dict`
+keep this configuration.
 
 ## Verification strategy for each step
 
