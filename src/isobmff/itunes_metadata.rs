@@ -143,7 +143,7 @@ impl ItunesMetadata
             | ItunesDataType::Utf16Be =>
             {
                 // Decode UTF-16 BE
-                let utf16_data: Vec<u16> = payload.chunks_exact(2).map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]])).collect();
+                let utf16_data: Vec<u16> = payload.as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
                 let text = String::from_utf16_lossy(&utf16_data);
                 ItunesContent::Text(text)
             }

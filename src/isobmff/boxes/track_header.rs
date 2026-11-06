@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::{Result, byte_reader::ByteReader};
+
 /// Track Header Box (tkhd)
 #[derive(Debug, Clone)]
 pub struct TrackHeaderBox
@@ -20,77 +24,46 @@ pub struct TrackHeaderBox
 impl TrackHeaderBox
 {
     /// Parse tkhd (Track Header) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    ///
+    /// Version 0 requires the complete 84-byte payload and version 1 the complete 96-byte payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the version is unsupported or the payload is shorter than its version's layout
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.len() < 4
-        {
-            return Err("tkhd box too short".to_string());
-        }
+        let mut reader = ByteReader::new(data);
+        let version = reader.u8()?;
+        let flags = reader.u24()?;
 
-        let version = data[0];
-        let flags = u32::from_be_bytes([0, data[1], data[2], data[3]]);
-
-        let (creation_time, modification_time, track_id, duration) = if version == 1
+        let (creation_time, modification_time, track_id, duration) = match version
         {
-            // 64-bit version
-            if data.len() < 40
+            | 0 =>
             {
-                return Err("tkhd version 1 box too short".to_string());
+                let creation = u64::from(reader.u32()?);
+                let modification = u64::from(reader.u32()?);
+                let id = reader.u32()?;
+                reader.skip(4)?; // reserved
+                (creation, modification, id, u64::from(reader.u32()?))
             }
-
-            let creation = u64::from_be_bytes([data[4], data[5], data[6], data[7], data[8], data[9], data[10], data[11]]);
-            let modification = u64::from_be_bytes([data[12], data[13], data[14], data[15], data[16], data[17], data[18], data[19]]);
-            let id = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
-            // 4 bytes reserved at [24..28]
-            let dur = u64::from_be_bytes([data[28], data[29], data[30], data[31], data[32], data[33], data[34], data[35]]);
-
-            (creation, modification, id, dur)
-        }
-        else
-        {
-            // 32-bit version
-            if data.len() < 28
+            | 1 =>
             {
-                return Err("tkhd version 0 box too short".to_string());
+                let creation = reader.u64()?;
+                let modification = reader.u64()?;
+                let id = reader.u32()?;
+                reader.skip(4)?; // reserved
+                (creation, modification, id, reader.u64()?)
             }
-
-            let creation = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as u64;
-            let modification = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as u64;
-            let id = u32::from_be_bytes([data[12], data[13], data[14], data[15]]);
-            // 4 bytes reserved at [16..20]
-            let dur = u32::from_be_bytes([data[20], data[21], data[22], data[23]]) as u64;
-
-            (creation, modification, id, dur)
+            | _ => return Err(anyhow!("Unsupported tkhd version {}", version))
         };
 
-        // Parse layer, alternate_group, volume, width, height
-        let base_offset = if version == 1
-        {
-            36
-        }
-        else
-        {
-            24
-        };
-
-        if data.len() < base_offset + 52
-        {
-            return Err("tkhd box too short for additional fields".to_string());
-        }
-
-        // 8 bytes reserved at base_offset
-        let layer = i16::from_be_bytes([data[base_offset + 8], data[base_offset + 9]]);
-        let alternate_group = i16::from_be_bytes([data[base_offset + 10], data[base_offset + 11]]);
-        let volume_fixed = i16::from_be_bytes([data[base_offset + 12], data[base_offset + 13]]);
-        let volume = (volume_fixed as f64) / 256.0;
-        // 2 bytes reserved at base_offset + 14
-        // 36 bytes transformation matrix at base_offset + 16
-
-        let width_fixed = u32::from_be_bytes([data[base_offset + 52], data[base_offset + 53], data[base_offset + 54], data[base_offset + 55]]);
-        let width = (width_fixed as f64) / 65536.0;
-
-        let height_fixed = u32::from_be_bytes([data[base_offset + 56], data[base_offset + 57], data[base_offset + 58], data[base_offset + 59]]);
-        let height = (height_fixed as f64) / 65536.0;
+        reader.skip(8)?; // reserved
+        let layer = reader.i16()?;
+        let alternate_group = reader.i16()?;
+        let volume = f64::from(reader.i16()?) / 256.0;
+        reader.skip(2 + 36)?; // reserved, transformation matrix
+        let width = f64::from(reader.u32()?) / 65536.0;
+        let height = f64::from(reader.u32()?) / 65536.0;
 
         Ok(TrackHeaderBox { version, flags, creation_time, modification_time, track_id, duration, layer, alternate_group, volume, width, height })
     }
@@ -119,5 +92,85 @@ impl fmt::Display for TrackHeaderBox
         writeln!(f, "Width: {:.2} pixels", self.width)?;
         writeln!(f, "Height: {:.2} pixels", self.height)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// Builds a complete tkhd payload with distinct non-zero field values
+    fn tkhd_payload(version: u8) -> Vec<u8>
+    {
+        let mut payload = vec![version, 0x00, 0x00, 0x07];
+        if version == 1
+        {
+            payload.extend(10u64.to_be_bytes());
+            payload.extend(20u64.to_be_bytes());
+            payload.extend(3u32.to_be_bytes());
+            payload.extend([0; 4]);
+            payload.extend(40u64.to_be_bytes());
+        }
+        else
+        {
+            payload.extend(10u32.to_be_bytes());
+            payload.extend(20u32.to_be_bytes());
+            payload.extend(3u32.to_be_bytes());
+            payload.extend([0; 4]);
+            payload.extend(40u32.to_be_bytes());
+        }
+        payload.extend([0; 8]);
+        payload.extend((-1i16).to_be_bytes());
+        payload.extend(2i16.to_be_bytes());
+        payload.extend(0x0100i16.to_be_bytes());
+        payload.extend([0; 2 + 36]);
+        payload.extend((1920u32 << 16).to_be_bytes());
+        payload.extend((1080u32 << 16).to_be_bytes());
+        payload
+    }
+
+    #[test]
+    fn test_parse_complete_layouts_decodes_all_fields()
+    {
+        for (version, expected_len) in [(0u8, 84usize), (1, 96)]
+        {
+            let payload = tkhd_payload(version);
+            assert_eq!(payload.len(), expected_len);
+
+            let tkhd = TrackHeaderBox::parse(&payload).unwrap();
+            assert_eq!(tkhd.version, version);
+            assert_eq!(tkhd.flags, 7);
+            assert_eq!(tkhd.creation_time, 10);
+            assert_eq!(tkhd.modification_time, 20);
+            assert_eq!(tkhd.track_id, 3);
+            assert_eq!(tkhd.duration, 40);
+            assert_eq!(tkhd.layer, -1);
+            assert_eq!(tkhd.alternate_group, 2);
+            assert_eq!(tkhd.volume, 1.0);
+            assert_eq!(tkhd.width, 1920.0);
+            assert_eq!(tkhd.height, 1080.0);
+        }
+    }
+
+    #[test]
+    fn test_parse_every_truncated_length_errors()
+    {
+        for version in [0u8, 1]
+        {
+            let payload = tkhd_payload(version);
+            for len in 0..payload.len()
+            {
+                assert!(TrackHeaderBox::parse(&payload[..len]).is_err(), "version {} length {} must be rejected", version, len);
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_unknown_version_errors()
+    {
+        let mut payload = tkhd_payload(1);
+        payload[0] = 2;
+        assert!(TrackHeaderBox::parse(&payload).is_err());
     }
 }

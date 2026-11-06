@@ -137,11 +137,7 @@ pub fn detect_id3v2_version(header: &[u8]) -> Option<(u8, u8)>
 pub fn detect_mpeg_sync(header: &[u8]) -> bool
 {
     // Check for MPEG sync pattern (0xFF followed by 0xFB, 0xFA, 0xF3, 0xF2)
-    if header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0
-    {
-        return true;
-    }
-    false
+    header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0
 }
 
 /// Read and parse ID3v2 header, returning version info and tag size

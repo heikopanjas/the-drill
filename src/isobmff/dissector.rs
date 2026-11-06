@@ -4,13 +4,19 @@ use std::{
     io::{Read, Seek, SeekFrom}
 };
 
+use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
 
 use crate::{
+    Result,
     cli::DissectOptions,
     isobmff::{r#box::IsobmffBox, content::*, itunes_metadata::ItunesMetadata},
-    media_dissector::MediaDissector
+    media_dissector::MediaDissector,
+    require
 };
+
+/// Maximum nesting depth of container boxes
+const MAX_BOX_DEPTH: usize = 20;
 
 /// Wrapper for displaying box with verbose option
 pub struct VerboseBoxDisplay<'a>
@@ -201,58 +207,26 @@ impl IsobmffDissector
             )
     }
 
-    /// Parse boxes from file
-    fn parse_boxes(file: &mut File, start_offset: u64, end_offset: u64, depth: usize) -> Result<Vec<IsobmffBox>, String>
+    /// Parse boxes from a seekable source between `start_offset` and `end_offset`
+    ///
+    /// Every header and box must lie completely inside the parent range; sizes are checked against the bytes
+    /// available in the parent before any offset arithmetic, so oversized or overflowing sizes cannot wrap.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on I/O failure, excessive nesting, truncated headers, or sizes that are smaller than the
+    /// header or extend beyond the parent
+    fn parse_boxes<R: Read + Seek>(file: &mut R, start_offset: u64, end_offset: u64, depth: usize) -> Result<Vec<IsobmffBox>>
     {
+        require!(depth <= MAX_BOX_DEPTH, Err(anyhow!("Maximum box nesting depth of {} exceeded at offset 0x{:08X}", MAX_BOX_DEPTH, start_offset)));
+
         let mut boxes = Vec::new();
         let mut current_offset = start_offset;
 
-        // Prevent excessive recursion
-        if depth > 20
-        {
-            return Err("Maximum box nesting depth exceeded".to_string());
-        }
-
         while current_offset < end_offset
         {
-            file.seek(SeekFrom::Start(current_offset)).map_err(|e| format!("Seek error at offset 0x{:08X}: {}", current_offset, e))?;
-
-            // Read box header (minimum 8 bytes: 4 for size, 4 for type)
-            let mut header = [0u8; 8];
-            file.read_exact(&mut header).map_err(|e| format!("Failed to read box header at 0x{:08X}: {}", current_offset, e))?;
-
-            // Parse size and type
-            let size_32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
-            let box_type = Self::box_type_to_string(&header[4..8]);
-
-            let (box_size, header_size) = if size_32 == 1
-            {
-                // Extended size (64-bit)
-                let mut extended_size = [0u8; 8];
-                file.read_exact(&mut extended_size).map_err(|e| format!("Failed to read extended size: {}", e))?;
-                let size_64 = u64::from_be_bytes(extended_size);
-                (size_64, 16u64)
-            }
-            else if size_32 == 0
-            {
-                // Box extends to end of file
-                (end_offset - current_offset, 8u64)
-            }
-            else
-            {
-                (size_32 as u64, 8u64)
-            };
-
-            // Validate box size
-            if box_size < header_size
-            {
-                return Err(format!("Invalid box size {} at offset 0x{:08X} (smaller than header)", box_size, current_offset));
-            }
-
-            if current_offset + box_size > end_offset
-            {
-                return Err(format!("Box at offset 0x{:08X} extends beyond parent (size: {}, available: {})", current_offset, box_size, end_offset - current_offset));
-            }
+            let available = end_offset - current_offset;
+            let (box_type, box_size, header_size) = Self::read_box_header(file, current_offset, available)?;
 
             let mut isobmff_box = IsobmffBox::new(current_offset, box_type.clone(), box_size, header_size);
 
@@ -300,10 +274,10 @@ impl IsobmffDissector
                 // Only read data for smaller boxes (skip large media data)
                 if data_size > 0 && data_size <= 1024 * 1024
                 {
-                    file.seek(SeekFrom::Start(current_offset + header_size)).map_err(|e| format!("Seek error: {}", e))?;
+                    file.seek(SeekFrom::Start(current_offset + header_size))?;
 
                     let mut data = vec![0u8; data_size as usize];
-                    file.read_exact(&mut data).map_err(|e| format!("Failed to read box data: {}", e))?;
+                    file.read_exact(&mut data).with_context(|| format!("Failed to read '{}' box data at 0x{:08X}", box_type, current_offset))?;
 
                     isobmff_box.data = data;
 
@@ -342,6 +316,48 @@ impl IsobmffDissector
 
         Ok(boxes)
     }
+
+    /// Reads and validates the box header at `offset`, returning its type, total size and header size
+    ///
+    /// `available` is the number of bytes left in the parent; it bounds both the header and the declared size.
+    fn read_box_header<R: Read + Seek>(file: &mut R, offset: u64, available: u64) -> Result<(String, u64, u64)>
+    {
+        require!(available >= 8, Err(anyhow!("Truncated box header at 0x{:08X}: only {} bytes left in parent", offset, available)));
+
+        file.seek(SeekFrom::Start(offset))?;
+        let mut header = [0u8; 8];
+        file.read_exact(&mut header).with_context(|| format!("Failed to read box header at 0x{:08X}", offset))?;
+
+        let size_32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let box_type = Self::box_type_to_string(&header[4..8]);
+
+        let (box_size, header_size) = match size_32
+        {
+            | 0 => (available, 8), // Box extends to the end of its parent
+            | 1 =>
+            {
+                if available < 16
+                {
+                    return Err(anyhow!("Truncated extended size of '{}' box at 0x{:08X}: only {} bytes left in parent", box_type, offset, available));
+                }
+                let mut extended_size = [0u8; 8];
+                file.read_exact(&mut extended_size).with_context(|| format!("Failed to read extended size at 0x{:08X}", offset))?;
+                (u64::from_be_bytes(extended_size), 16)
+            }
+            | size => (u64::from(size), 8)
+        };
+
+        if box_size < header_size
+        {
+            return Err(anyhow!("Invalid size {} of '{}' box at 0x{:08X} (smaller than its {}-byte header)", box_size, box_type, offset, header_size));
+        }
+        if box_size > available
+        {
+            return Err(anyhow!("'{}' box at 0x{:08X} extends beyond parent (size: {}, available: {})", box_type, offset, box_size, available));
+        }
+
+        Ok((box_type, box_size, header_size))
+    }
 }
 
 impl MediaDissector for IsobmffDissector
@@ -361,7 +377,7 @@ impl MediaDissector for IsobmffDissector
         let file_size = file.metadata()?.len();
 
         // Parse all boxes
-        let boxes = Self::parse_boxes(file, 0, file_size, 0).map_err(|e| format!("Failed to parse ISOBMFF boxes: {}", e))?;
+        let boxes = Self::parse_boxes(file, 0, file_size, 0).context("Failed to parse ISOBMFF boxes")?;
 
         // Header information
         if options.show_header == true
@@ -418,5 +434,167 @@ impl MediaDissector for IsobmffDissector
         }
 
         false
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::io::Cursor;
+
+    use super::*;
+
+    /// Builds a box with an ordinary 32-bit size header
+    fn isobmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8>
+    {
+        let mut bytes = (8 + payload.len() as u32).to_be_bytes().to_vec();
+        bytes.extend(kind);
+        bytes.extend(payload);
+        bytes
+    }
+
+    /// Builds a box header with an explicit size field and optional largesize, without validating either
+    fn raw_header(size: u32, kind: &[u8; 4], largesize: Option<u64>) -> Vec<u8>
+    {
+        let mut bytes = size.to_be_bytes().to_vec();
+        bytes.extend(kind);
+        if let Some(largesize) = largesize
+        {
+            bytes.extend(largesize.to_be_bytes());
+        }
+        bytes
+    }
+
+    /// Builds the 20-byte `ftyp` used as the first box of every fixture
+    fn ftyp() -> Vec<u8>
+    {
+        isobmff_box(b"ftyp", b"isom\0\0\0\0isom")
+    }
+
+    /// Runs the box walker over a whole in-memory file
+    fn walk(bytes: &[u8]) -> Result<Vec<IsobmffBox>>
+    {
+        IsobmffDissector::parse_boxes(&mut Cursor::new(bytes), 0, bytes.len() as u64, 0)
+    }
+
+    /// Appends `suffix` to the standard `ftyp` box
+    fn after_ftyp(suffix: &[u8]) -> Vec<u8>
+    {
+        let mut bytes = ftyp();
+        bytes.extend(suffix);
+        bytes
+    }
+
+    #[test]
+    fn test_walk_valid_siblings_and_children()
+    {
+        let moov = isobmff_box(b"moov", &isobmff_box(b"free", &[1, 2]));
+        let boxes = walk(&after_ftyp(&moov)).unwrap();
+
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[1].box_type, "moov");
+        assert_eq!(boxes[1].children.len(), 1);
+        assert_eq!(boxes[1].children[0].offset, 28);
+        assert_eq!(boxes[1].children[0].data, [1, 2]);
+    }
+
+    #[test]
+    fn test_walk_size_zero_extends_to_parent_end()
+    {
+        let mut suffix = raw_header(0, b"free", None);
+        suffix.extend([0; 4]);
+        let boxes = walk(&after_ftyp(&suffix)).unwrap();
+
+        assert_eq!(boxes[1].size, 12);
+        assert_eq!(boxes[1].header_size, 8);
+    }
+
+    #[test]
+    fn test_walk_valid_largesize()
+    {
+        let mut suffix = raw_header(1, b"free", Some(20));
+        suffix.extend([0; 4]);
+        let boxes = walk(&after_ftyp(&suffix)).unwrap();
+
+        assert_eq!(boxes[1].size, 20);
+        assert_eq!(boxes[1].header_size, 16);
+    }
+
+    #[test]
+    fn test_walk_truncated_headers_error()
+    {
+        for len in 1..8
+        {
+            assert!(walk(&after_ftyp(&raw_header(8, b"free", None)[..len])).is_err(), "header length {} must be rejected", len);
+        }
+        for len in 8..16
+        {
+            assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(16))[..len])).is_err(), "extended header length {} must be rejected", len);
+        }
+    }
+
+    #[test]
+    fn test_walk_size_smaller_than_header_errors()
+    {
+        for size in 2..8
+        {
+            assert!(walk(&after_ftyp(&raw_header(size, b"free", None))).is_err(), "size {} must be rejected", size);
+        }
+        for largesize in [0, 8, 15]
+        {
+            assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(largesize)))).is_err(), "largesize {} must be rejected", largesize);
+        }
+    }
+
+    #[test]
+    fn test_walk_overflowing_largesize_errors()
+    {
+        assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(u64::MAX)))).is_err());
+    }
+
+    #[test]
+    fn test_walk_child_cannot_consume_sibling_bytes()
+    {
+        // The child claims 24 bytes but its parent only holds 16; the following sibling must not be consumed
+        let mut moov = raw_header(24, b"moov", None);
+        moov.extend(raw_header(24, b"free", None));
+        moov.extend(isobmff_box(b"free", &[0; 8]));
+        assert!(walk(&after_ftyp(&moov)).is_err());
+    }
+
+    #[test]
+    fn test_walk_box_beyond_file_end_errors()
+    {
+        assert!(walk(&after_ftyp(&raw_header(100, b"free", None))).is_err());
+    }
+
+    #[test]
+    fn test_walk_excessive_nesting_errors()
+    {
+        let mut bytes = isobmff_box(b"free", &[]);
+        for _ in 0..=MAX_BOX_DEPTH + 1
+        {
+            bytes = isobmff_box(b"moov", &bytes);
+        }
+        assert!(walk(&bytes).is_err());
+    }
+
+    #[test]
+    fn test_walk_truncated_track_header_is_not_decoded()
+    {
+        // Review probe tkhd-short-v0: previously panicked while reading width and height
+        let boxes = walk(&after_ftyp(&isobmff_box(b"tkhd", &[0; 76]))).unwrap();
+        assert!(boxes[1].content.is_none());
+    }
+
+    #[test]
+    fn test_walk_zero_sized_sample_entries_are_not_decoded()
+    {
+        // Review probe stsd-zero: previously produced three identical entries from one header
+        let mut payload = vec![0, 0, 0, 0];
+        payload.extend(3u32.to_be_bytes());
+        payload.extend(raw_header(0, b"avc1", None));
+        let boxes = walk(&after_ftyp(&isobmff_box(b"stsd", &payload))).unwrap();
+        assert!(boxes[1].content.is_none());
     }
 }

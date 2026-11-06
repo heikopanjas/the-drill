@@ -1,5 +1,12 @@
 use std::fmt;
 
+use anyhow::{Context, anyhow};
+
+use crate::{Result, byte_reader::ByteReader};
+
+/// Size of the size/type header that starts every sample entry
+const SAMPLE_ENTRY_HEADER_SIZE: usize = 8;
+
 /// Sample Description Box (stsd)
 #[derive(Debug, Clone)]
 pub struct SampleDescriptionBox
@@ -12,39 +19,48 @@ pub struct SampleDescriptionBox
 impl SampleDescriptionBox
 {
     /// Parse stsd (Sample Description) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    ///
+    /// Every claimed sample entry must be present, at least 8 bytes long and contained in the payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the header is truncated, the entry count exceeds what the payload can hold, or an entry
+    /// size is smaller than its header or extends beyond the payload
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.len() < 8
+        let mut reader = ByteReader::new(data);
+        let version = reader.u8()?;
+        reader.skip(3)?; // flags
+        let entry_count = reader.u32()?;
+
+        // Every entry starts with an 8-byte size/type header, so a larger count cannot be satisfied
+        let max_entries = reader.remaining() / SAMPLE_ENTRY_HEADER_SIZE;
+        if entry_count as usize > max_entries
         {
-            return Err("stsd box too short".to_string());
+            return Err(anyhow!("stsd entry count {} exceeds the {} entries that fit in {} bytes", entry_count, max_entries, reader.remaining()));
         }
 
-        let version = data[0];
-        let entry_count = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-
-        // Try to extract sample entry types (format codes)
-        let mut entries = Vec::new();
-        let mut offset = 8;
-
-        for _ in 0..entry_count
+        let mut entries = Vec::with_capacity(entry_count as usize);
+        for index in 0..entry_count
         {
-            if offset + 8 > data.len()
-            {
-                break;
-            }
-
-            let entry_size = u32::from_be_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
-            let format = String::from_utf8_lossy(&data[offset + 4..offset + 8]).to_string();
-            entries.push(format);
-
-            offset += entry_size as usize;
-            if offset >= data.len()
-            {
-                break;
-            }
+            entries.push(Self::read_entry_format(&mut reader).with_context(|| format!("stsd entry {} of {}", index + 1, entry_count))?);
         }
 
         Ok(SampleDescriptionBox { version, entry_count, entries })
+    }
+
+    /// Reads one sample entry and returns its format code, advancing past the entry body
+    fn read_entry_format(reader: &mut ByteReader) -> Result<String>
+    {
+        let entry_size = reader.u32()? as usize;
+        let format = reader.array::<4>()?;
+        if entry_size < SAMPLE_ENTRY_HEADER_SIZE
+        {
+            return Err(anyhow!("Invalid sample entry size {} (minimum {})", entry_size, SAMPLE_ENTRY_HEADER_SIZE));
+        }
+        reader.skip(entry_size - SAMPLE_ENTRY_HEADER_SIZE)?;
+
+        Ok(String::from_utf8_lossy(&format).into_owned())
     }
 }
 
@@ -247,5 +263,90 @@ impl fmt::Display for ChunkOffset64Box
         writeln!(f, "Version: {}", self.version)?;
         writeln!(f, "Entry Count: {} chunk offsets (64-bit)", self.entry_count)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// Builds an stsd payload with the given entry count followed by raw entry bytes
+    fn stsd_payload(entry_count: u32, entries: &[u8]) -> Vec<u8>
+    {
+        let mut payload = vec![0, 0, 0, 0];
+        payload.extend(entry_count.to_be_bytes());
+        payload.extend(entries);
+        payload
+    }
+
+    /// Builds a sample entry header with an explicit size field and body
+    fn sample_entry(size: u32, format: &[u8; 4], body: &[u8]) -> Vec<u8>
+    {
+        let mut entry = size.to_be_bytes().to_vec();
+        entry.extend(format);
+        entry.extend(body);
+        entry
+    }
+
+    #[test]
+    fn test_parse_valid_entries_returns_formats()
+    {
+        let mut entries = sample_entry(12, b"avc1", &[1, 2, 3, 4]);
+        entries.extend(sample_entry(8, b"mp4a", &[]));
+
+        let stsd = SampleDescriptionBox::parse(&stsd_payload(2, &entries)).unwrap();
+        assert_eq!(stsd.entry_count, 2);
+        assert_eq!(stsd.entries, ["avc1", "mp4a"]);
+    }
+
+    #[test]
+    fn test_parse_empty_entry_list_succeeds()
+    {
+        let stsd = SampleDescriptionBox::parse(&stsd_payload(0, &[])).unwrap();
+        assert!(stsd.entries.is_empty());
+    }
+
+    #[test]
+    fn test_parse_entry_size_below_header_errors()
+    {
+        for size in 0..8
+        {
+            let entries = sample_entry(size, b"avc1", &[0; 16]);
+            assert!(SampleDescriptionBox::parse(&stsd_payload(3, &entries)).is_err(), "entry size {} must be rejected", size);
+        }
+    }
+
+    #[test]
+    fn test_parse_truncated_headers_error()
+    {
+        for len in 0..8
+        {
+            assert!(SampleDescriptionBox::parse(&stsd_payload(0, &[])[..len]).is_err(), "header length {} must be rejected", len);
+        }
+        let entry = sample_entry(8, b"avc1", &[]);
+        assert!(SampleDescriptionBox::parse(&stsd_payload(1, &entry[..7])).is_err());
+    }
+
+    #[test]
+    fn test_parse_huge_count_errors_before_iterating()
+    {
+        let entries = sample_entry(8, b"avc1", &[]);
+        assert!(SampleDescriptionBox::parse(&stsd_payload(u32::MAX, &entries)).is_err());
+    }
+
+    #[test]
+    fn test_parse_overlong_entry_errors()
+    {
+        let entries = sample_entry(100, b"avc1", &[0; 8]);
+        assert!(SampleDescriptionBox::parse(&stsd_payload(1, &entries)).is_err());
+    }
+
+    #[test]
+    fn test_parse_missing_claimed_entry_errors()
+    {
+        let mut entries = sample_entry(8, b"avc1", &[]);
+        entries.extend([0; 7]);
+        assert!(SampleDescriptionBox::parse(&stsd_payload(2, &entries)).is_err());
     }
 }

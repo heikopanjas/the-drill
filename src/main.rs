@@ -1,18 +1,10 @@
+// Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
+#![allow(clippy::bool_comparison)]
+
 use std::{fs::File, path::PathBuf};
 
 use clap::Parser;
-
-use crate::cli::{Cli, Commands, DissectOptions};
-
-mod cli;
-mod dissector_builder;
-mod hexdump;
-mod id3v2;
-mod isobmff;
-mod media_dissector;
-mod unknown_dissector;
-
-use dissector_builder::DissectorBuilder;
+use the_drill::{Cli, Commands, DissectOptions, DissectorBuilder};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {

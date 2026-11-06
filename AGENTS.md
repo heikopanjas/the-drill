@@ -75,8 +75,10 @@ See skill: `git-workflow`
 ### Project Structure
 
 - Source code in `src/`
-- Main entry point: `src/main.rs` (CLI interface and dissector coordination)
+- Main entry point: `src/main.rs` (CLI parsing and error reporting; delegates to the library)
+- Library root: `src/lib.rs` (module declarations, public re-exports, `anyhow::Result`, `require!` macro)
 - Core modules:
+  - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
   - `src/media_dissector.rs` - Common trait for all dissectors
   - `src/dissector_builder.rs` - Builder pattern for automatic dissector selection
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
@@ -124,6 +126,7 @@ See skill: `git-workflow`
 
 ### Dependencies
 
+- `anyhow 1.0` for error handling (`Result` re-exported from `src/lib.rs`)
 - `clap 4.5` with derive features for CLI argument parsing
 - `owo-colors 4.1` for enhanced colored output formatting
 
@@ -181,7 +184,7 @@ See skill: `git-workflow`
 Load the `rust-coding-conventions` skill before writing, reviewing, or refactoring Rust code.
 Load the `rust-build-commands` skill when building or running the project.
 
-The updated Rust skill is the target for remediation: use `anyhow::Result` re-exported from `src/lib.rs`, a single exported `require!` macro for function-entry preconditions only, shared logic and grouped parameters, plain collections with slice getters, 167-column formatting, and documented crate-level Clippy allowances. Prefer branch chains over loop `continue` guards and `Option` for absent values while preserving meaningful unknown protocol data. The existing formatter width already matches; remaining code, dependency, and lint-configuration migration is tracked in `docs/CODE_REVIEW_FIX_PLAN.md` and remains pending.
+The updated Rust skill is the target for remediation: use `anyhow::Result` re-exported from `src/lib.rs`, a single exported `require!` macro for function-entry preconditions only, shared logic and grouped parameters, plain collections with slice getters, 167-column formatting, and documented crate-level Clippy allowances. Prefer branch chains over loop `continue` guards and `Option` for absent values while preserving meaningful unknown protocol data. The existing formatter width already matches. `src/lib.rs` provides the `anyhow::Result` re-export and `require!`, and both crate roots carry the documented `clippy::bool_comparison` allowance (no Cargo.toml lint table). New binary decoding goes through `ByteReader` instead of manual indexing. Migrating the remaining modules is tracked in `docs/CODE_REVIEW_FIX_PLAN.md`, which also records the adopted step execution order.
 
 ## Development Workflow
 

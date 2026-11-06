@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; implementation items below are pending proposals.
+Status: review complete; steps 00 and 01 implemented (v3.0.1), remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -547,7 +547,42 @@ from step 03 when first needed by new entry guards; a full library refactor must
 not delay the crash fixes. Record that prerequisite as partially done, and do not
 copy temporary macro definitions into separate modules.
 
-- [ ] **01 — Crash and progress guards (F01–F03).** Repair tkhd bounds, checked box
+### Execution order (adopted 2026-11-06)
+
+Step IDs stay stable for tracking, but work runs in this order: the small P1
+ID3v2 fixes (F17, F18) move ahead of the large refactors, and step 16 is split so
+CI enforces tests as soon as tests exist. Each step uses its own
+`feature/step-NN-<slug>` branch.
+
+| Phase | Steps |
+| --- | --- |
+| A — CI green and P1 fixes | 00, 01, 10a (F17), 10b (F18), 02 |
+| B — Foundation | 03, 16a (CI gates, README overclaims), 04 |
+| C — Correct existing features | 05, 06, 07, 10c–f (F19/F20), 11, 08, 09 |
+| D — Coverage | 12, 13, 14 |
+| Throughout / closing | 15, 16b |
+
+Decisions taken with this order: exit status 0 = clean, 1 = fatal error,
+2 = completed with malformed known structures (unsupported, opaque or skipped
+content stays 0); robustness tooling is a `proptest` dev-dependency plus a
+manually run `cargo-fuzz` crate in `fuzz/`.
+
+- [x] **00 — Clippy baseline.** Fixed `needless_bool` in `detect_mpeg_sync` and
+  replaced `chunks_exact(2)` with `as_chunks::<2>()` for iTunes UTF-16 values, so
+  strict Clippy (and therefore CI) passes again. The dropped odd byte remains
+  F15 work.
+- [x] **01 — Crash and progress guards (F01–F03).** Done in 3.0.1: new
+  bounds-checked `ByteReader` (`src/byte_reader.rs`); tkhd requires the complete
+  84/96-byte layout and rejects unknown versions; the box walker validates
+  headers and sizes against the bytes left in the parent before any offset
+  arithmetic and accepts any `Read + Seek` source; stsd rejects entry sizes
+  below 8, overlong entries, missing entries and counts that cannot fit. The
+  step 03 prerequisite is partially done: `src/lib.rs` with `pub use
+  anyhow::Result;`, the exported `require!`, and the documented
+  `clippy::bool_comparison` allowance in both crate roots (the Cargo.toml lint
+  table is removed). Trailing bytes after the tkhd layout or the last stsd entry
+  are still accepted silently (F13). Original step text follows.
+  **01 — Crash and progress guards (F01–F03).** Repair tkhd bounds, checked box
   arithmetic and stsd entry progress. Start with colocated tests so this does not
   depend on a library refactor. Acceptance: every truncation and overflow fixture
   returns a controlled error; huge declared counts do bounded work; debug/release

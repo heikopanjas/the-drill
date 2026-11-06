@@ -4,6 +4,19 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.1, crash guards and lib foundation, 13:46 CET)
+
+- fixed the two strict clippy failures (`needless_bool`, `chunks_exact` with constant size) that kept CI red
+- fixed tkhd panics on truncated payloads: the complete 84/96-byte layout is required and unknown versions are rejected
+- fixed box-size overflow: headers and sizes are validated against the bytes left in the parent before any offset arithmetic, so debug and release behave the same
+- fixed stsd amplification: zero, short, overlong and missing sample entries are rejected, and counts that cannot fit are rejected before iterating
+- added `src/lib.rs` (anyhow `Result` re-export, exported `require!`), `src/byte_reader.rs` (bounds-checked big-endian cursor) and the anyhow dependency; `main.rs` now delegates to the library
+- moved the `clippy::bool_comparison` allowance from Cargo.toml to both crate roots
+- added the first 24 unit tests (byte reader, tkhd, stsd, box walker including the review's crash probes)
+- adopted the step execution order and exit-status/robustness-tooling decisions in docs/CODE_REVIEW_FIX_PLAN.md
+- rationale: remove reproduced crashes and unbounded work first; make bounds checking structural instead of per call site
+- version bump: 3.0.0 to 3.0.1 (PATCH - bug fixes and internal restructuring, no CLI change)
+
 ### 2026-11-06 (v3.0.0, restore review formatting target, 13:34 CET)
 
 - aligned the fix plan and AGENTS.md with the latest rust skill restoring 167-column formatting and function-signature width
