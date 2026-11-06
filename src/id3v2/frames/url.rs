@@ -5,7 +5,7 @@ use std::fmt;
 /// Structure: URL (text string)
 /// Examples: WCOM, WCOP, WOAF, WOAR, WOAS, WORS, WPAY, WPUB
 use crate::Result;
-use crate::id3v2::text_encoding::decode_iso88591_string;
+use crate::{id3v2::text_encoding::decode_iso88591_string, printable::Printable};
 
 #[derive(Debug, Clone)]
 pub struct UrlFrame
@@ -28,7 +28,7 @@ impl fmt::Display for UrlFrame
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        writeln!(f, "URL: \"{}\"", self.url)?;
+        writeln!(f, "URL: \"{}\"", Printable(&self.url))?;
         Ok(())
     }
 }

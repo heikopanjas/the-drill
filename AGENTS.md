@@ -89,7 +89,8 @@ See skill: `git-workflow`
   - `src/mpeg_audio_dissector.rs` - Recognizes MPEG audio without an ID3v2 tag (frames are not dissected)
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
   - `src/cli.rs` - CLI argument structures and commands
-  - `src/hexdump.rs` - Hexdump formatting utility for displaying raw data
+  - `src/hexdump.rs` - `HexDump` display of raw bytes with file offsets
+  - `src/printable.rs` - `Printable` display of file-provided text with control and bidirectional characters escaped
 
 - ID3v2 modules (`src/id3v2/`):
   - `src/id3v2.rs` - Module entry point and re-exports
@@ -153,7 +154,7 @@ See skill: `git-workflow`
 - `proptest 1` (dev-dependency) for property-based robustness tests
 - `libfuzzer-sys 0.4` in the separate `fuzz/` crate (excluded from the main build)
 - `clap 4.5` with derive features for CLI argument parsing
-- `owo-colors 4.1` for enhanced colored output formatting
+- `owo-colors 4.1` with the `supports-colors` feature for colored output on terminals
 
 ### Technical Implementation
 
@@ -170,6 +171,7 @@ See skill: `git-workflow`
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
+- **Output Safety**: Display every string taken from a file through `Printable`, including paths and diagnostic text. Color only through `if_supports_color(Stream::Stdout | Stream::Stderr, ...)` so piped output stays plain and `--color` can override it. Show offsets as file offsets; label bytes that are not stored as shown (for example "Decoded data")
 - **Toolchain**: `rust-toolchain.toml` pins a dated nightly (`nightly-2026-10-31`) because `.rustfmt.toml` uses unstable options; both workflows install it with `rustup toolchain install`. Bump the pin deliberately and fix new lints in the same change
 - **Quality Gates**: Build CI runs `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` on Linux, Windows and macOS for pushes to `main`, `develop` and `feature/**` and for pull requests; the release workflow repeats these checks and requires the tag to equal `v` plus the `Cargo.toml` version
 

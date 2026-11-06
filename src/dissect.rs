@@ -10,7 +10,8 @@ use crate::{
     diagnostic::{DissectReport, DissectSession},
     dissection::Dissection,
     dissector_builder::DissectorBuilder,
-    media_dissector::ReadSeek
+    media_dissector::ReadSeek,
+    printable::Printable
 };
 
 /// Dissects the file at `path` and writes the sections selected by `options` to `out`
@@ -24,7 +25,7 @@ pub fn dissect_file(path: &Path, options: &DissectOptions, out: &mut dyn Write) 
 {
     let mut file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
 
-    writeln!(out, "Analyzing file: {}", path.display())?;
+    writeln!(out, "Analyzing file: {}", Printable(&path.display().to_string()))?;
     let dissection = dissect_source(&mut file, options).with_context(|| format!("Failed to dissect {}", path.display()))?;
     dissection.render(options, out)?;
     out.flush()?;

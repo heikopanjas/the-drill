@@ -3,7 +3,12 @@
 // Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
 #![allow(clippy::bool_comparison)]
 
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    io::Read,
+    path::PathBuf,
+    process::{Command, Stdio}
+};
 
 #[path = "../src/test_fixtures.rs"] mod fixtures;
 
@@ -120,7 +125,7 @@ fn test_undecodable_frame_exits_two()
     let run = dissect("bad-encoding.mp3", &fixtures::id3_tag(4, 0, &body), &["--data"]);
 
     assert_eq!(run.status, Some(2));
-    assert!(run.stderr.contains("malformed 'TIT2' at offset 0x00000000"), "{}", run.stderr);
+    assert!(run.stderr.contains("malformed 'TIT2' at offset 0x0000000A"), "{}", run.stderr);
     assert!(run.stdout.contains("album"));
 }
 
@@ -198,4 +203,73 @@ fn test_format_override_that_does_not_match_fails()
     let run = dissect("forced-id3.mp4", &fixtures::sample_isobmff_file(), &["--format", "id3v2.4"]);
     assert_eq!(run.status, Some(1));
     assert!(run.stderr.contains("does not start with an ID3v2 tag"), "{}", run.stderr);
+}
+
+#[test]
+fn test_colors_follow_the_color_option()
+{
+    let bytes = fixtures::sample_isobmff_file();
+    let piped = dissect("color-auto.mp4", &bytes, &[]);
+    assert!(piped.stdout.contains('\u{1b}') == false, "piped output must not contain escape sequences");
+
+    let always = dissect("color-always.mp4", &bytes, &["--color", "always"]);
+    assert!(always.stdout.contains("\u{1b}["));
+
+    let never = dissect("color-never.mp4", &malformed_mvhd_file(), &["--color", "never"]);
+    assert!(never.stdout.contains('\u{1b}') == false && never.stderr.contains('\u{1b}') == false);
+    assert!(never.stderr.contains("✗ malformed"));
+}
+
+#[test]
+fn test_control_characters_in_metadata_are_escaped()
+{
+    let tag = fixtures::id3_tag(4, 0, &fixtures::id3_frame(4, b"TIT2", b"\x03\x1b[31mred\x07"));
+    let run = dissect("control.mp3", &tag, &["--data", "--color", "never"]);
+
+    assert!(run.stdout.contains("\\u{1b}[31mred\\u{7}"), "{}", run.stdout);
+    assert!(run.stdout.contains('\u{1b}') == false && run.stdout.contains('\u{7}') == false);
+}
+
+#[test]
+fn test_closed_output_pipe_ends_quietly()
+{
+    // Thousands of frames produce far more output than a pipe buffer holds
+    let frames: Vec<u8> = (0..20_000).flat_map(|_| fixtures::id3_frame(4, b"TIT2", b"\x03title")).collect();
+    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-pipe.mp3", std::process::id()));
+    fs::write(&path, fixtures::id3_tag(4, 0, &frames)).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_the-drill")).arg("dissect").arg(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut first_bytes = [0u8; 64];
+    child.stdout.as_mut().unwrap().read_exact(&mut first_bytes).unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn test_every_output_flag_combination_succeeds()
+{
+    let samples = [("combo.mp4", fixtures::sample_isobmff_file()), ("combo.mp3", fixtures::sample_id3_tag(4))];
+    let sections: [&[&str]; 5] = [&[], &["--header"], &["--data"], &["--all"], &["--header", "--data"]];
+    let extras: [&[&str]; 4] = [&[], &["--verbose"], &["--dump"], &["--verbose", "--dump"]];
+
+    for (name, bytes) in &samples
+    {
+        for section in sections
+        {
+            for extra in extras
+            {
+                let args: Vec<&str> = section.iter().chain(extra.iter()).copied().collect();
+                let run = dissect(name, bytes, &args);
+                assert_eq!(run.status, Some(0), "{} {:?}: {}", name, args, run.stderr);
+                assert!(run.stderr.is_empty(), "{} {:?}: {}", name, args, run.stderr);
+                // Dumps belong to the data section, which is shown unless only --header is selected
+                let shows_data = section.is_empty() == true || section.contains(&"--data") == true || section.contains(&"--all") == true;
+                assert_eq!(run.stdout.contains("Raw data"), shows_data == true && extra.contains(&"--dump") == true, "{} {:?}", name, args);
+            }
+        }
+    }
 }

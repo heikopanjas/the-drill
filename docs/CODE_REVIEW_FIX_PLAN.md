@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0) and 10 (v3.7.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -771,7 +771,22 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   extended-header sizes, frame flags/unsync, unknown IDs, synchsafe validation and
   footers. Acceptance: both versions and nested cases have paired golden fixtures;
   transformed input retains the following frame boundary. Depends on 02/04.
-- [ ] **11 — Trustworthy output (F21/F22).** Correct raw size bytes and offsets,
+- [x] **11 — Trustworthy output (F21/F22).** Done in 3.8.0: ID3v2 frame,
+  padding and diagnostic offsets are absolute file offsets; ID3v2.3
+  tag-level unsynchronisation is mapped back through the removed byte
+  positions, and frames inside transformed parent data are marked "in
+  decoded data". Frame header lines show the size bytes as stored
+  (synchsafe in v2.4). Dumps are labelled "Raw data" with file offsets or
+  "Decoded data", APIC dumps note "... N of M bytes shown", and ISOBMFF dumps
+  start at the payload's file offset, labelling container prefixes. A
+  single `HexDump` display replaces the string-building hexdump functions
+  and the duplicated embedded-frame dump. `--color auto|always|never` with
+  per-stream terminal detection, `Printable` escaping of file-provided text
+  (also in paths and diagnostics), and a quiet exit 0 on a closed output
+  pipe were added. `--header` still walks the whole ISOBMFF tree, because
+  diagnostics are reported regardless of the output selection. Original
+  step text follows.
+  **11 — Trustworthy output (F21/F22).** Correct raw size bytes and offsets,
   container prefix/UUID dump origins, flag combinations, escaping, color and broken
   pipes. Acceptance: exact-byte fixtures and CLI integration snapshots match,
   diagnostics retain context, redirected output is readable. Depends on 04/05/10.

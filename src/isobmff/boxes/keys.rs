@@ -9,7 +9,8 @@ use crate::{
         fields::{FullBoxHeader, decode_utf8},
         fourcc::FourCc,
         table::{check_no_trailing_bytes, check_records_fit, write_entries}
-    }
+    },
+    printable::Printable
 };
 
 /// Metadata key: a namespace such as `mdta` and the key name
@@ -24,7 +25,7 @@ impl fmt::Display for MetadataKey
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        write!(f, "'{}' {}", self.namespace, self.name)
+        write!(f, "'{}' {}", self.namespace, Printable(&self.name))
     }
 }
 

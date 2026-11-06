@@ -7,7 +7,8 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::text_encoding::{TextEncoding, split_terminated_text}
+    id3v2::text_encoding::{TextEncoding, split_terminated_text},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -46,8 +47,8 @@ impl fmt::Display for UserTextFrame
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Encoding: {}", self.encoding)?;
-        writeln!(f, "Description: \"{}\"", self.description)?;
-        writeln!(f, "Value: \"{}\"", self.value)?;
+        writeln!(f, "Description: \"{}\"", Printable(&self.description))?;
+        writeln!(f, "Value: \"{}\"", Printable(&self.value))?;
         Ok(())
     }
 }

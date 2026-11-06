@@ -1,12 +1,12 @@
 [package]
 name = "the-drill"
-version = "3.7.0"
+version = "3.8.0"
 edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
-owo-colors = "4.1"
+owo-colors = { version = "4.1", features = ["supports-colors"] }
 
 [dev-dependencies]
 proptest = "1"

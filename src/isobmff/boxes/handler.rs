@@ -6,7 +6,8 @@ use crate::{
     isobmff::{
         fields::{FullBoxHeader, check_padding, decode_utf8, read_null_terminated},
         fourcc::FourCc
-    }
+    },
+    printable::Printable
 };
 
 /// Handler Reference Box (hdlr)
@@ -94,11 +95,11 @@ impl fmt::Display for HandlerBox
         writeln!(f, "Handler Type: '{}' ({})", self.handler_type, Self::get_handler_name(&self.handler_type))?;
         if self.manufacturer.is_empty() == false && self.manufacturer.chars().any(|c| c.is_alphanumeric()) == true
         {
-            writeln!(f, "Manufacturer: '{}'", self.manufacturer)?;
+            writeln!(f, "Manufacturer: '{}'", Printable(&self.manufacturer))?;
         }
         if self.name.is_empty() == false
         {
-            writeln!(f, "Name: \"{}\"", self.name)?;
+            writeln!(f, "Name: \"{}\"", Printable(&self.name))?;
         }
         Ok(())
     }

@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.8.0, trustworthy output, 22:05 CET)
+
+- fixed f21: id3v2 frame, padding and diagnostic offsets are absolute file offsets (id3v2.3 unsynchronised tags are mapped back to the file); frame headers show their size bytes as stored, dumps start at file offsets, and data whose unsynchronisation was undone is labelled "decoded data"
+- fixed f22: colors are used only on terminals, with a new `--color auto|always|never` option; control and bidirectional characters in file-provided text, paths and diagnostics are escaped; a closed output pipe ends quietly with exit status 0
+- one `HexDump` display (src/hexdump.rs) writes dumps without per-byte allocations and replaces three hexdump call styles and the duplicated embedded-frame dump
+- added src/printable.rs for safe text display; enabled the owo-colors `supports-colors` feature
+- rationale: offsets and dumps did not match the file, and output could carry terminal escape sequences from metadata or color codes into files and pipes
+- version bump: 3.7.0 to 3.8.0 (MINOR - new option and changed offsets in the output)
+
 ### 2026-11-06 (v3.7.0, id3v2 frame flags, unknown frames and footer, 21:20 CET)
 
 - fixed f19: id3v2.4 per-frame and tag-wide unsynchronisation are undone per frame, so following frames keep their on-disk boundaries; group, encryption and data length additions (and the id3v2.3 decompressed size) are removed before decoding instead of being read as content; compressed or encrypted frames are reported as unsupported

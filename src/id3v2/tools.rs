@@ -1,8 +1,15 @@
-use std::io::{ErrorKind, SeekFrom, Write};
+use std::{
+    fmt,
+    io::{ErrorKind, SeekFrom}
+};
 
 use anyhow::{Context, anyhow};
 
-use crate::{Result, id3v2::tag::TAG_HEADER_SIZE, media_dissector::ReadSeek};
+use crate::{
+    Result,
+    id3v2::{frame::Id3v2Frame, tag::TAG_HEADER_SIZE},
+    media_dissector::ReadSeek
+};
 
 /// Get a human-readable description for an ID3v2 frame ID (unified for v2.3 and v2.4)
 pub fn get_frame_description(frame_id: &str) -> &'static str
@@ -249,20 +256,23 @@ pub fn frame_id_status(id: &str, version_major: u8) -> FrameIdStatus
     }
 }
 
-/// Remove unsynchronization bytes (0xFF 0x00 -> 0xFF) from ID3v2 data
-pub fn remove_unsynchronization(data: &[u8]) -> Vec<u8>
+/// Removes unsynchronisation (0xFF 0x00 -> 0xFF) from ID3v2 data
+///
+/// Returns the restored data and, in ascending order, the positions in the restored data of each 0xFF that was followed
+/// by a removed 0x00, so positions can be mapped back to the original bytes.
+pub fn remove_unsynchronization(data: &[u8]) -> (Vec<u8>, Vec<usize>)
 {
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(data.len());
+    let mut removed = Vec::new();
     let mut i = 0;
 
     while i < data.len()
     {
         result.push(data[i]);
-
-        // If we find 0xFF followed by 0x00, remove the 0x00
-        if data[i] == 0xFF && i + 1 < data.len() && data[i + 1] == 0x00
+        if data[i] == 0xFF && data.get(i + 1) == Some(&0x00)
         {
-            i += 2; // Skip the 0x00 byte
+            removed.push(result.len() - 1);
+            i += 2;
         }
         else
         {
@@ -270,7 +280,7 @@ pub fn remove_unsynchronization(data: &[u8]) -> Vec<u8>
         }
     }
 
-    result
+    (result, removed)
 }
 
 /// Check if a frame ID is valid for ID3v2.3
@@ -318,57 +328,31 @@ pub fn is_valid_frame_for_version(frame_id: &str, version_major: u8) -> bool
     }
 }
 
-/// Display frame header information with customizable indentation
-/// This function provides unified frame header display for both top-level and embedded frames
-pub fn display_frame_header(output: &mut dyn Write, frame: &crate::id3v2::frame::Id3v2Frame, indentation: &str) -> std::io::Result<()>
+/// Displays a frame header line: offset, identifier, size bytes as stored, decoded size and flags
+pub struct FrameHeaderLine<'a>
 {
-    // Extract the individual bytes from the frame ID for diagnostic display
-    let id_bytes = frame.id.as_bytes();
-    let size_bytes = frame.size.to_be_bytes();
+    pub frame:  &'a Id3v2Frame,
+    pub indent: &'a str
+}
 
-    // Display frame header information in the same format as top-level frames
-    if let Some(offset) = frame.offset
+impl fmt::Display for FrameHeaderLine<'_>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
+        let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("0x{:02X}", byte)).collect::<Vec<_>>().join(", ");
+        let frame = self.frame;
         writeln!(
-            output,
-            "{}Frame offset 0x{:08X}, ID: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}] = \"{}\", Size: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}] = {}, Flags: 0x{:04X}",
-            indentation,
-            offset,
-            id_bytes[0],
-            id_bytes[1],
-            id_bytes[2],
-            id_bytes[3],
+            f,
+            "{}Frame offset {}, ID: [{}] = \"{}\", Size: [{}] = {}, Flags: 0x{:04X}",
+            self.indent,
+            frame.offset,
+            hex(frame.id.as_bytes()),
             frame.id,
-            size_bytes[0],
-            size_bytes[1],
-            size_bytes[2],
-            size_bytes[3],
+            hex(&frame.size_bytes),
             frame.size,
             frame.flags
-        )?;
+        )
     }
-    else
-    {
-        // Fallback for frames without offset information
-        writeln!(
-            output,
-            "{}ID: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}] = \"{}\", Size: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}] = {}, Flags: 0x{:04X}",
-            indentation,
-            id_bytes[0],
-            id_bytes[1],
-            id_bytes[2],
-            id_bytes[3],
-            frame.id,
-            size_bytes[0],
-            size_bytes[1],
-            size_bytes[2],
-            size_bytes[3],
-            frame.size,
-            frame.flags
-        )?;
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

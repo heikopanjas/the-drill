@@ -1,6 +1,6 @@
 //! Dissected ID3v2 tag model
 
-use crate::id3v2::frame::Id3v2Frame;
+use crate::id3v2::frame::{FrameOffset, Id3v2Frame};
 
 /// Size of the fixed ID3v2 tag header
 pub const TAG_HEADER_SIZE: usize = 10;
@@ -78,8 +78,10 @@ pub struct Id3v2TagBody
     pub extended_header:    Option<ExtendedHeader>,
     /// Frames in tag order
     pub frames:             Vec<Id3v2Frame>,
-    /// Offset where padding begins
-    pub padding_offset:     Option<usize>
+    /// Position where padding begins
+    pub padding_offset:     Option<FrameOffset>,
+    /// Number of padding bytes
+    pub padding_len:        usize
 }
 
 /// A valid extended header

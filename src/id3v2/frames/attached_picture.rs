@@ -7,7 +7,8 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length}
+    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -85,11 +86,11 @@ impl fmt::Display for AttachedPictureFrame
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Encoding: {}", self.encoding)?;
-        writeln!(f, "MIME type: {}", self.mime_type)?;
+        writeln!(f, "MIME type: {}", Printable(&self.mime_type))?;
         writeln!(f, "Picture type: {} ({})", self.picture_type, self.picture_type_description())?;
         if self.description.is_empty() == false
         {
-            writeln!(f, "Description: \"{}\"", self.description)?;
+            writeln!(f, "Description: \"{}\"", Printable(&self.description))?;
         }
         writeln!(f, "Data size: {} bytes", self.picture_data.len())?;
         Ok(())

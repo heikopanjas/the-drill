@@ -2,7 +2,7 @@ use std::fmt;
 
 use anyhow::{Context, anyhow};
 
-use crate::{Result, byte_reader::ByteReader};
+use crate::{Result, byte_reader::ByteReader, isobmff::fourcc::FourCc};
 
 /// Size of the size/type header that starts every sample entry
 const SAMPLE_ENTRY_HEADER_SIZE: usize = 8;
@@ -13,7 +13,7 @@ pub struct SampleDescriptionBox
 {
     pub version:     u8,
     pub entry_count: u32,
-    pub entries:     Vec<String>
+    pub entries:     Vec<FourCc>
 }
 
 impl SampleDescriptionBox
@@ -50,7 +50,7 @@ impl SampleDescriptionBox
     }
 
     /// Reads one sample entry and returns its format code, advancing past the entry body
-    fn read_entry_format(reader: &mut ByteReader) -> Result<String>
+    fn read_entry_format(reader: &mut ByteReader) -> Result<FourCc>
     {
         let entry_size = reader.u32()? as usize;
         let format = reader.array::<4>()?;
@@ -60,7 +60,7 @@ impl SampleDescriptionBox
         }
         reader.skip(entry_size - SAMPLE_ENTRY_HEADER_SIZE)?;
 
-        Ok(String::from_utf8_lossy(&format).into_owned())
+        Ok(FourCc(format))
     }
 }
 
@@ -106,7 +106,7 @@ mod tests
 
         let stsd = SampleDescriptionBox::parse(&stsd_payload(2, &entries)).unwrap();
         assert_eq!(stsd.entry_count, 2);
-        assert_eq!(stsd.entries, ["avc1", "mp4a"]);
+        assert_eq!(stsd.entries, [FourCc(*b"avc1"), FourCc(*b"mp4a")]);
     }
 
     #[test]

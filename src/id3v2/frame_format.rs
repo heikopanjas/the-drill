@@ -78,7 +78,7 @@ impl FrameFormat
         let unsynchronised = flags & V4_UNSYNCHRONISATION != 0 || tag_unsynchronised == true;
         let bytes = if unsynchronised == true
         {
-            remove_unsynchronization(encoded)
+            remove_unsynchronization(encoded).0
         }
         else
         {

@@ -1,78 +1,78 @@
-/// Format data as a hexdump
-pub fn format_hexdump(data: &[u8], base_offset: usize) -> String
+//! Hexdump display of raw bytes
+
+use std::fmt::{self, Write};
+
+/// Displays bytes as a hexdump: 16 bytes per line with their offset, hex values in two groups of eight, and the
+/// printable ASCII characters
+///
+/// Every line starts with `indent`; offsets start at `base_offset`, typically the file offset of the first byte.
+pub struct HexDump<'a>
 {
-    format_hexdump_limited(data, base_offset, None)
+    pub data:        &'a [u8],
+    pub base_offset: u64,
+    pub indent:      &'a str
 }
 
-/// Format data as a hexdump with optional byte limit
-/// If max_bytes is Some(n), only format first n bytes and append a truncation notice
-pub fn format_hexdump_limited(data: &[u8], base_offset: usize, max_bytes: Option<usize>) -> String
+impl fmt::Display for HexDump<'_>
 {
-    let mut output = String::new();
-
-    let (data_to_dump, is_truncated) = match max_bytes
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        | Some(limit) if data.len() > limit => (&data[..limit], true),
-        | _ => (data, false)
-    };
-
-    for (i, chunk) in data_to_dump.chunks(16).enumerate()
-    {
-        let offset = base_offset + (i * 16);
-
-        // Offset column
-        output.push_str(&format!("{:08X}  ", offset));
-
-        // Hex bytes (16 bytes per line, split in groups of 8)
-        for (j, byte) in chunk.iter().enumerate()
+        for (line, chunk) in self.data.chunks(16).enumerate()
         {
-            if j == 8
+            write!(f, "{}{:08X}  ", self.indent, self.base_offset + line as u64 * 16)?;
+            for column in 0..16
             {
-                output.push(' ');
-            }
-            output.push_str(&format!("{:02X} ", byte));
-        }
-
-        // Pad if less than 16 bytes
-        if chunk.len() < 16
-        {
-            let padding_count = 16 - chunk.len();
-            for j in 0..padding_count
-            {
-                if chunk.len() + j == 8
+                if column == 8
                 {
-                    output.push(' ');
+                    f.write_char(' ')?;
                 }
-                output.push_str("   ");
+                match chunk.get(column)
+                {
+                    | Some(byte) => write!(f, "{:02X} ", byte)?,
+                    | None => f.write_str("   ")?
+                }
             }
-        }
-
-        // ASCII representation
-        output.push_str(" |");
-        for byte in chunk
-        {
-            if *byte >= 0x20 && *byte <= 0x7E
+            f.write_str(" |")?;
+            for &byte in chunk
             {
-                output.push(*byte as char);
+                f.write_char(
+                    if (0x20..=0x7E).contains(&byte) == true
+                    {
+                        char::from(byte)
+                    }
+                    else
+                    {
+                        '.'
+                    }
+                )?;
             }
-            else
-            {
-                output.push('.');
-            }
+            writeln!(f, "{:width$}|", "", width = 16 - chunk.len())?;
         }
-        // Pad ASCII section to 16 characters if less than 16 bytes
-        for _ in chunk.len()..16
-        {
-            output.push(' ');
-        }
-        output.push('|');
-        output.push('\n');
+        Ok(())
     }
+}
 
-    if is_truncated
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_full_and_partial_lines()
     {
-        output.push_str("<truncated>\n");
+        let data: Vec<u8> = (0x41..0x41 + 18).collect();
+        let dump = HexDump { data: &data, base_offset: 0x100, indent: "  " }.to_string();
+        let lines: Vec<&str> = dump.lines().collect();
+
+        assert_eq!(lines[0], "  00000100  41 42 43 44 45 46 47 48  49 4A 4B 4C 4D 4E 4F 50  |ABCDEFGHIJKLMNOP|");
+        assert_eq!(lines[1], "  00000110  51 52                                             |QR              |");
     }
 
-    output
+    #[test]
+    fn test_non_printable_bytes_and_empty_data()
+    {
+        let dump = HexDump { data: &[0x00, 0x7F, 0x20], base_offset: 0, indent: "" }.to_string();
+        assert!(dump.ends_with(&format!("|..{}|\n", " ".repeat(14))), "{}", dump);
+        assert!(HexDump { data: &[], base_offset: 0, indent: "" }.to_string().is_empty());
+    }
 }

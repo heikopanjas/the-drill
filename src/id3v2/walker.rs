@@ -10,7 +10,7 @@ use crate::{
     cli::DissectOptions,
     diagnostic::{DiagnosticKind, DissectSession, child_path},
     id3v2::{
-        frame::{FrameContext, Id3v2Frame},
+        frame::{FrameContext, FrameOffset, Id3v2Frame},
         frame_format::FrameFormat,
         tag::{ExtendedHeader, FLAG_EXTENDED_HEADER, FLAG_UNSYNCHRONISATION, Id3v2Tag, Id3v2TagBody, TAG_HEADER_SIZE},
         tools::{
@@ -114,16 +114,25 @@ fn walk_body(mut buffer: Vec<u8>, tag: &Id3v2Tag, session: &mut DissectSession) 
 {
     let version_major = tag.version_major();
     let unsynchronised = tag.flags() & FLAG_UNSYNCHRONISATION != 0;
+    let mut removed = Vec::new();
     let unsynchronised_len = if unsynchronised == true && version_major != 4
     {
-        buffer = remove_unsynchronization(&buffer);
+        (buffer, removed) = remove_unsynchronization(&buffer);
         Some(buffer.len())
     }
     else
     {
         None
     };
-    let mut body = Id3v2TagBody { unsynchronised_len, extended_header: None, frames: Vec::new(), padding_offset: None };
+    let origin = if unsynchronised_len.is_some() == true
+    {
+        Origin::Unsynchronised { start: TAG_HEADER_SIZE as u64, removed: &removed }
+    }
+    else
+    {
+        Origin::File(TAG_HEADER_SIZE as u64)
+    };
+    let mut body = Id3v2TagBody { unsynchronised_len, extended_header: None, frames: Vec::new(), padding_offset: None, padding_len: 0 };
 
     let frames_start = if tag.flags() & FLAG_EXTENDED_HEADER == 0
     {
@@ -136,7 +145,7 @@ fn walk_body(mut buffer: Vec<u8>, tag: &Id3v2Tag, session: &mut DissectSession) 
         let result = extended_header(&buffer, version_major, &mut problems);
         for problem in problems
         {
-            session.report.push(DiagnosticKind::Malformed, "extended header", 0, problem);
+            session.report.push(DiagnosticKind::Malformed, "extended header", TAG_HEADER_SIZE as u64, problem);
         }
         match result
         {
@@ -147,7 +156,7 @@ fn walk_body(mut buffer: Vec<u8>, tag: &Id3v2Tag, session: &mut DissectSession) 
             }
             | Err(error) =>
             {
-                session.report.push(DiagnosticKind::Malformed, "extended header", 0, error);
+                session.report.push(DiagnosticKind::Malformed, "extended header", TAG_HEADER_SIZE as u64, error);
                 None
             }
         }
@@ -155,35 +164,29 @@ fn walk_body(mut buffer: Vec<u8>, tag: &Id3v2Tag, session: &mut DissectSession) 
 
     if let Some(start) = frames_start
     {
-        let scope = FrameListScope { version_major, tag_unsynchronised: unsynchronised == true && version_major == 4, parent_path: "", depth: 0 };
+        let scope = FrameListScope { version_major, tag_unsynchronised: unsynchronised == true && version_major == 4, parent_path: "", depth: 0, origin };
         let list = walk_frame_list(&buffer, start, &scope, session);
         body.frames = list.frames;
-        body.padding_offset = list.padding_offset;
-        check_padding(&body, buffer.len(), tag, session);
+        body.padding_offset = list.padding_offset.map(|position| origin.locate(position));
+        body.padding_len = list.padding_offset.map_or(0, |position| buffer.len() - position);
+        check_padding(&body, tag, session);
     }
     body
 }
 
 /// Records diagnostics for padding that a footer forbids or that differs from the ID3v2.3 declared padding size
-fn check_padding(body: &Id3v2TagBody, body_len: usize, tag: &Id3v2Tag, session: &mut DissectSession)
+fn check_padding(body: &Id3v2TagBody, tag: &Id3v2Tag, session: &mut DissectSession)
 {
     if let Some(offset) = body.padding_offset &&
         tag.has_footer() == true
     {
-        session.report.push(DiagnosticKind::Malformed, "padding", offset as u64, "a tag with a footer must not contain padding");
+        session.report.push(DiagnosticKind::Malformed, "padding", offset.value(), "a tag with a footer must not contain padding");
     }
-    if let Some(declared) = body.extended_header.and_then(|extended_header| extended_header.padding_size)
+    if let Some(declared) = body.extended_header.and_then(|extended_header| extended_header.padding_size) &&
+        declared as usize != body.padding_len
     {
-        let actual = body.padding_offset.map_or(0, |offset| body_len - offset);
-        if declared as usize != actual
-        {
-            session.report.push(
-                DiagnosticKind::Malformed,
-                "extended header",
-                0,
-                format!("declared padding size is {}, but the tag has {} padding bytes", declared, actual)
-            );
-        }
+        let message = format!("declared padding size is {}, but the tag has {} padding bytes", declared, body.padding_len);
+        session.report.push(DiagnosticKind::Malformed, "extended header", TAG_HEADER_SIZE as u64, message);
     }
 }
 
@@ -316,6 +319,39 @@ pub struct FrameList
     pub padding_offset: Option<usize>
 }
 
+/// Where the bytes of a frame list lie in the file
+#[derive(Debug, Clone, Copy)]
+pub enum Origin<'a>
+{
+    /// The bytes are stored in the file unchanged, starting at this offset
+    File(u64),
+    /// ID3v2.3 bytes after tag-level unsynchronisation was undone; `removed` lists, in ascending order, the restored
+    /// positions after which a zero byte was removed
+    Unsynchronised
+    {
+        start: u64, removed: &'a [usize]
+    },
+    /// Transformed data of a containing frame, starting at `base` within that frame's data
+    Decoded
+    {
+        base: u64
+    }
+}
+
+impl Origin<'_>
+{
+    /// Returns the position of byte `position` of the list in the file, or within decoded data
+    pub fn locate(&self, position: usize) -> FrameOffset
+    {
+        match *self
+        {
+            | Origin::File(start) => FrameOffset::File(start + position as u64),
+            | Origin::Unsynchronised { start, removed } => FrameOffset::File(start + (position + removed.partition_point(|&index| index < position)) as u64),
+            | Origin::Decoded { base } => FrameOffset::Decoded(base + position as u64)
+        }
+    }
+}
+
 /// Settings shared by the frames of one frame list
 #[derive(Debug, Clone, Copy)]
 pub struct FrameListScope<'a>
@@ -327,7 +363,9 @@ pub struct FrameListScope<'a>
     /// Diagnostic path of the frame containing the list, empty at top level
     pub parent_path:        &'a str,
     /// Embedding depth of the frames in the list
-    pub depth:              usize
+    pub depth:              usize,
+    /// Where the bytes of the list lie in the file
+    pub origin:             Origin<'a>
 }
 
 /// Walks the frames of `buffer` from `start` until padding, the end of the buffer or a frame that cannot be located
@@ -352,7 +390,7 @@ pub fn walk_frame_list(buffer: &[u8], start: usize, scope: &FrameListScope, sess
         if is_frame_id(id_bytes) == false
         {
             let message = format!("invalid frame ID {:02X?}: frame IDs consist of A-Z and 0-9; the frame list ends here", id_bytes);
-            session.report.push(DiagnosticKind::Malformed, &path, pos as u64, message);
+            session.report.push(DiagnosticKind::Malformed, &path, scope.origin.locate(pos).value(), message);
             break;
         }
 
@@ -364,7 +402,7 @@ pub fn walk_frame_list(buffer: &[u8], start: usize, scope: &FrameListScope, sess
                 | Ok(size) => size,
                 | Err(error) =>
                 {
-                    session.report.push(DiagnosticKind::Malformed, &path, pos as u64, error.context("frame size; the frame list ends here"));
+                    session.report.push(DiagnosticKind::Malformed, &path, scope.origin.locate(pos).value(), error.context("frame size; the frame list ends here"));
                     break;
                 }
             },
@@ -375,24 +413,30 @@ pub fn walk_frame_list(buffer: &[u8], start: usize, scope: &FrameListScope, sess
 
         if size == 0
         {
-            session.report.push(DiagnosticKind::Malformed, &path, pos as u64, "Frame has zero size and is skipped");
+            session.report.push(DiagnosticKind::Malformed, &path, scope.origin.locate(pos).value(), "Frame has zero size and is skipped");
             pos += FRAME_HEADER_SIZE;
         }
         else if size as usize > remaining
         {
             let message = format!("Frame size {} exceeds the {} bytes remaining; the frame list ends here", size, remaining);
-            session.report.push(DiagnosticKind::Malformed, &path, pos as u64, message);
+            session.report.push(DiagnosticKind::Malformed, &path, scope.origin.locate(pos).value(), message);
             break;
         }
         else if let Err(error) = session.budget.charge_node().and_then(|()| session.budget.charge_bytes(u64::from(size)))
         {
-            session.limit_exceeded(&path, pos as u64, error);
+            session.limit_exceeded(&path, scope.origin.locate(pos).value(), error);
             break;
         }
         else
         {
-            let id = String::from_utf8_lossy(id_bytes).into_owned();
-            list.frames.push(read_frame(&buffer[pos + FRAME_HEADER_SIZE..pos + FRAME_HEADER_SIZE + size as usize], id, size, flags, pos, scope, session));
+            let header = Id3v2Frame::new(
+                String::from_utf8_lossy(id_bytes).into_owned(),
+                [size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]],
+                size,
+                flags,
+                scope.origin.locate(pos)
+            );
+            list.frames.push(read_frame(header, &buffer[pos + FRAME_HEADER_SIZE..pos + FRAME_HEADER_SIZE + size as usize], scope, session));
             pos += FRAME_HEADER_SIZE + size as usize;
         }
     }
@@ -412,19 +456,20 @@ fn check_zero_padding(padding: &[u8], scope: &FrameListScope, offset: usize, ses
     if let Some(index) = padding.iter().position(|&byte| byte != 0)
     {
         let message = format!("padding of {} bytes contains a non-zero byte at offset 0x{:08X}", padding.len(), offset + index);
-        session.report.push(DiagnosticKind::Malformed, &child_path(scope.parent_path, "padding"), offset as u64, message);
+        session.report.push(DiagnosticKind::Malformed, &child_path(scope.parent_path, "padding"), scope.origin.locate(offset).value(), message);
     }
 }
 
-/// Builds the frame `id` at `pos` from its on-disk data: undoes its format transformations and decodes its content
+/// Completes the frame whose header is `frame` from its on-disk data: undoes its format transformations and decodes its
+/// content
 ///
 /// Frames that are compressed or encrypted, defined only for the other version, or not defined at all keep their data
 /// undecoded and are reported as unsupported; experimental frames are kept silently.
-fn read_frame(encoded: &[u8], id: String, size: u32, flags: u16, pos: usize, scope: &FrameListScope, session: &mut DissectSession) -> Id3v2Frame
+fn read_frame(mut frame: Id3v2Frame, encoded: &[u8], scope: &FrameListScope, session: &mut DissectSession) -> Id3v2Frame
 {
-    let path = child_path(scope.parent_path, &id);
+    let path = child_path(scope.parent_path, &frame.id);
+    let offset = frame.offset.value();
     let version_major = scope.version_major;
-    let mut frame = Id3v2Frame::new_with_offset(id, size, flags, pos, Vec::new());
 
     match frame_id_status(&frame.id, version_major)
     {
@@ -439,70 +484,81 @@ fn read_frame(encoded: &[u8], id: String, size: u32, flags: u16, pos: usize, sco
                 4
             };
             let message = format!("'{}' is defined only for ID3v2.{}; its data is shown as binary", frame.id, other_version);
-            session.report.push(DiagnosticKind::Unsupported, &path, pos as u64, message);
+            session.report.push(DiagnosticKind::Unsupported, &path, offset, message);
         }
         | FrameIdStatus::Undefined =>
         {
             let message = format!("'{}' is not a defined ID3v2.{} frame; its data is shown as binary", frame.id, version_major);
-            session.report.push(DiagnosticKind::Unsupported, &path, pos as u64, message);
+            session.report.push(DiagnosticKind::Unsupported, &path, offset, message);
         }
         | FrameIdStatus::Defined | FrameIdStatus::Experimental =>
         {}
     }
 
     let mut problems = Vec::new();
-    match FrameFormat::decode(encoded, flags, version_major, scope.tag_unsynchronised, &mut problems)
+    match FrameFormat::decode(encoded, frame.flags, version_major, scope.tag_unsynchronised, &mut problems)
     {
         | Ok((format, data)) =>
         {
+            // Without unsynchronisation the data are the stored bytes after the additions, so their position is known
+            frame.data_offset = match (scope.origin, frame.offset)
+            {
+                | (Origin::File(_), FrameOffset::File(header)) if format.unsynchronised == false =>
+                    Some(header + (FRAME_HEADER_SIZE + encoded.len() - data.len()) as u64),
+                | _ => None
+            };
             frame.format = format;
             frame.data = data;
             if let Some(reason) = frame.format.opaque_reason()
             {
-                session.report.push(DiagnosticKind::Unsupported, &path, pos as u64, reason);
+                session.report.push(DiagnosticKind::Unsupported, &path, offset, reason);
             }
             else
             {
-                let mut context = FrameContext { version_major, depth: scope.depth, path: path.clone(), offset: pos, session: &mut *session };
+                let mut context = FrameContext {
+                    version_major,
+                    depth: scope.depth,
+                    path: path.clone(),
+                    offset: frame.offset,
+                    data_offset: frame.data_offset,
+                    session: &mut *session
+                };
                 if let Err(error) = frame.parse_content(&mut context)
                 {
-                    session.report.push(DiagnosticKind::Malformed, &path, pos as u64, error);
+                    session.report.push(DiagnosticKind::Malformed, &path, offset, error);
                 }
             }
         }
         | Err(error) =>
         {
             frame.data = encoded.to_vec();
-            session.report.push(DiagnosticKind::Malformed, &path, pos as u64, error);
+            session.report.push(DiagnosticKind::Malformed, &path, offset, error);
         }
     }
     for problem in problems
     {
-        session.report.push(DiagnosticKind::Malformed, &path, pos as u64, problem);
+        session.report.push(DiagnosticKind::Malformed, &path, offset, problem);
     }
     frame
 }
 
 /// Walks the frames embedded in a CHAP or CTOC frame, one level below `parent`
 ///
-/// Embedded frames follow the same rules as top-level frames; their offsets are relative to `frame_data`. Below the
-/// embedding depth limit no frames are decoded, and the limit is reported once.
-pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Vec<Id3v2Frame>
+/// Embedded frames follow the same rules as top-level frames. `frame_data` starts at `data_position` within the data of
+/// `parent`; offsets are file offsets when the parent's data are stored unchanged, otherwise positions within the
+/// parent's decoded data. Below the embedding depth limit no frames are decoded, and the limit is reported once.
+pub fn parse_embedded_frames(frame_data: &[u8], data_position: usize, parent: &mut FrameContext) -> Vec<Id3v2Frame>
 {
     let max_depth = parent.session.budget.limits().max_embedded_frame_depth;
     if parent.depth >= max_depth
     {
         let message = format!("Embedded frame depth limit of {} reached; deeper sub-frames are not decoded", max_depth);
-        parent.session.limit_exceeded(&parent.path, parent.offset as u64, message);
+        parent.session.limit_exceeded(&parent.path, parent.offset.value(), message);
         return Vec::new();
     }
 
-    let scope = FrameListScope {
-        version_major:      parent.version_major,
-        tag_unsynchronised: false,
-        parent_path:        &parent.path,
-        depth:              parent.depth + 1
-    };
+    let origin = parent.data_offset.map_or(Origin::Decoded { base: data_position as u64 }, |data_offset| Origin::File(data_offset + data_position as u64));
+    let scope = FrameListScope { version_major: parent.version_major, tag_unsynchronised: false, parent_path: &parent.path, depth: parent.depth + 1, origin };
     walk_frame_list(frame_data, 0, &scope, parent.session).frames
 }
 
@@ -624,7 +680,7 @@ mod tests
         let decoded: Vec<Option<&str>> = frames(&tag).iter().map(|frame| frame.get_text()).collect();
         assert_eq!(decoded, [Some("one"), None, Some("three")]);
         assert_eq!(diagnostics(&session), [(Malformed, "TALB")]);
-        assert_eq!(session.report.diagnostics()[0].offset, 14);
+        assert_eq!(session.report.diagnostics()[0].offset, 24);
     }
 
     #[test]
@@ -678,7 +734,7 @@ mod tests
     {
         let body = [id3_frame(3, b"TIT2", b"\x00title"), vec![0; 20]].concat();
         let (tag, session) = dissect(&id3_tag(3, 0, &body));
-        assert_eq!(tag.body.as_ref().unwrap().padding_offset, Some(16));
+        assert_eq!(tag.body.as_ref().unwrap().padding_offset, Some(FrameOffset::File(26)));
         assert!(session.report.diagnostics().is_empty());
 
         let body = [id3_frame(3, b"TIT2", b"\x00title"), vec![0, 0, 7, 0]].concat();
@@ -918,5 +974,58 @@ mod tests
         let (tag, session) = dissect_with_limits(&siblings, DissectLimits { max_retained_bytes: 10, ..DissectLimits::default() });
         assert_eq!(frames(&tag).len(), 1);
         assert_eq!(diagnostics(&session), [(LimitExceeded, "TALB")]);
+    }
+
+    #[test]
+    fn test_offsets_are_file_offsets()
+    {
+        // The second frame starts after the 10-byte tag header and the 11-byte first frame
+        let body = [id3_frame(4, b"TIT2", b"\x03a"), id3_frame(4, b"TALB", &[3; 128])].concat();
+        let (tag, _) = dissect(&id3_tag(4, 0, &body));
+        assert_eq!(frames(&tag)[0].offset, FrameOffset::File(10));
+        assert_eq!(frames(&tag)[1].offset, FrameOffset::File(22));
+        assert_eq!(frames(&tag)[1].data_offset, Some(32));
+
+        // ID3v2.4 sizes from 128 on are shown with their synchsafe bytes as stored
+        let line = crate::id3v2::tools::FrameHeaderLine { frame: &frames(&tag)[1], indent: "" }.to_string();
+        assert_eq!(line, "Frame offset 0x00000016, ID: [0x54, 0x41, 0x4C, 0x42] = \"TALB\", Size: [0x00, 0x00, 0x01, 0x00] = 128, Flags: 0x0000\n");
+    }
+
+    #[test]
+    fn test_v3_unsynchronised_offsets_map_back_to_file()
+    {
+        let frames_bytes = [id3_frame(3, b"TIT2", &[0x00, 0xFF, b'a']), id3_frame(3, b"TALB", b"\x00b")].concat();
+        let unsynchronised: Vec<u8> = frames_bytes
+            .iter()
+            .flat_map(|&byte| {
+                if byte == 0xFF
+                {
+                    vec![0xFF, 0x00]
+                }
+                else
+                {
+                    vec![byte]
+                }
+            })
+            .collect();
+        let (tag, _) = dissect(&id3_tag(3, FLAG_UNSYNCHRONISATION, &unsynchronised));
+
+        // TALB follows 13 restored bytes, one byte later in the file because of the removed zero
+        assert_eq!(frames(&tag)[1].offset, FrameOffset::File(10 + 13 + 1));
+        assert!(frames(&tag)[0].data_offset.is_none());
+    }
+
+    #[test]
+    fn test_embedded_frame_offsets()
+    {
+        // CHAP: header (10), element ID "c\0" (2) and four 32-bit times (16) precede the embedded TIT2
+        let chapter = id3_frame(4, b"CHAP", &chap_payload(&id3_frame(4, b"TIT2", b"\x03x")));
+        let (tag, _) = dissect(&id3_tag(4, 0, &chapter));
+        assert_eq!(sub_frames(&frames(&tag)[0])[0].offset, FrameOffset::File(10 + 10 + 18));
+
+        // Inside an unsynchronised CHAP the bytes have no direct file position
+        let unsynchronised = flagged_frame(b"CHAP", 0x0002, &chap_payload(&id3_frame(4, b"TIT2", b"\x03x")));
+        let (tag, _) = dissect(&id3_tag(4, 0, &unsynchronised));
+        assert_eq!(sub_frames(&frames(&tag)[0])[0].offset, FrameOffset::Decoded(18));
     }
 }

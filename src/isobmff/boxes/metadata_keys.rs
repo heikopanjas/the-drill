@@ -3,7 +3,8 @@ use std::fmt;
 use crate::{
     Result,
     byte_reader::ByteReader,
-    isobmff::fields::{FullBoxHeader, decode_utf8}
+    isobmff::fields::{FullBoxHeader, decode_utf8},
+    printable::Printable
 };
 
 /// iTunes Metadata Mean/Namespace Box (mean)
@@ -37,7 +38,7 @@ impl fmt::Display for MetadataMeanBox
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Version: {}", self.version)?;
-        writeln!(f, "Namespace: {}", self.namespace)?;
+        writeln!(f, "Namespace: {}", Printable(&self.namespace))?;
         Ok(())
     }
 }
@@ -73,7 +74,7 @@ impl fmt::Display for MetadataNameBox
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Version: {}", self.version)?;
-        writeln!(f, "Name: {}", self.name)?;
+        writeln!(f, "Name: {}", Printable(&self.name))?;
         Ok(())
     }
 }

@@ -8,6 +8,7 @@ use crate::{
     Result,
     byte_reader::ByteReader,
     isobmff::{fields::decode_utf8, fourcc::FourCc},
+    printable::Printable,
     require
 };
 
@@ -256,7 +257,7 @@ impl fmt::Display for ItunesValue
 
         match &self.content
         {
-            | ItunesContent::Text(text) => writeln!(f, "Value: \"{}\"", text),
+            | ItunesContent::Text(text) => writeln!(f, "Value: \"{}\"", Printable(text)),
             | ItunesContent::Integer(value) => writeln!(f, "Value: {}", value),
             | ItunesContent::UnsignedInteger(value) => writeln!(f, "Value: {}", value),
             | ItunesContent::Float(value) => writeln!(f, "Value: {}", value),

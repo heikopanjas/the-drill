@@ -11,8 +11,9 @@ use crate::{
     id3v2::{
         frame::{FrameContext, Id3v2Frame},
         text_encoding::decode_iso88591_string,
-        tools::get_frame_description
-    }
+        tools::{FrameHeaderLine, get_frame_description}
+    },
+    printable::Printable
 };
 
 /// Format a timestamp from milliseconds to "hh:mm:ss.ms" format
@@ -104,7 +105,7 @@ impl ChapterFrame
         // Parse embedded sub-frames (rest of the data)
         let sub_frames = if pos < data.len()
         {
-            crate::id3v2::walker::parse_embedded_frames(&data[pos..], context)
+            crate::id3v2::walker::parse_embedded_frames(&data[pos..], pos, context)
         }
         else
         {
@@ -131,7 +132,7 @@ impl fmt::Display for ChapterFrame
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        writeln!(f, "Element ID: \"{}\"", self.element_id)?;
+        writeln!(f, "Element ID: \"{}\"", Printable(&self.element_id))?;
         let start_formatted = format_timestamp(self.start_time);
         let end_formatted = format_timestamp(self.end_time);
         let duration_formatted = format_timestamp(self.duration());
@@ -159,33 +160,14 @@ impl fmt::Display for ChapterFrame
     }
 }
 
-/// Helper function to display embedded frame content with proper indentation matching top-level format
+/// Displays an embedded frame like a top-level frame, indented one level deeper
 pub fn display_embedded_frame_content(f: &mut fmt::Formatter<'_>, frame: &Id3v2Frame) -> fmt::Result
 {
-    // Use the new unified frame header display function
-    let mut buffer = Vec::new();
-    if crate::id3v2::tools::display_frame_header(&mut buffer, frame, "        ").is_err()
-    {
-        // Fallback to basic display if header function fails
-        writeln!(f, "        Frame: {} - Size: {} bytes", frame.id, frame.size)?;
-    }
-    else
-    {
-        // Convert buffer to string and write to formatter
-        if let Ok(header_str) = String::from_utf8(buffer)
-        {
-            write!(f, "{}", header_str)?;
-        }
-    }
-
-    // Format embedded frames like top-level frames but with embedded indentation
+    write!(f, "{}", FrameHeaderLine { frame, indent: "        " })?;
     writeln!(f, "        Frame: {} ({}) - Size: {} bytes", frame.id, get_frame_description(&frame.id), frame.size)?;
-
     if let Some(content) = &frame.content
     {
-        // Add content with additional indentation (12 spaces total: 8 for embedded + 4 for content)
-        let content_str = format!("{}", content);
-        for line in content_str.lines()
+        for line in content.to_string().lines()
         {
             if line.is_empty() == false
             {
@@ -197,92 +179,5 @@ pub fn display_embedded_frame_content(f: &mut fmt::Formatter<'_>, frame: &Id3v2F
             }
         }
     }
-    else
-    {
-        // Fallback for unparsed frames
-        if let Some(text) = frame.get_text()
-        {
-            if text.is_empty() == false
-            {
-                writeln!(f, "            Text: \"{}\"", text)?;
-            }
-        }
-        else if let Some(url) = frame.get_url()
-        {
-            writeln!(f, "            URL: \"{}\"", url)?;
-        }
-    }
     Ok(())
-}
-
-/// Helper function to display embedded frame content with hexdump
-pub fn display_embedded_frame_with_dump(frame: &Id3v2Frame, indent: &str) -> String
-{
-    let mut output = String::new();
-
-    // Display frame header
-    let mut buffer = Vec::new();
-    let _ = crate::id3v2::tools::display_frame_header(&mut buffer, frame, indent);
-    if let Ok(header_str) = String::from_utf8(buffer)
-    {
-        output.push_str(&header_str);
-    }
-
-    // Display frame info
-    output.push_str(&format!("{}Frame: {} ({}) - Size: {} bytes\n", indent, frame.id, get_frame_description(&frame.id), frame.size));
-
-    // Display content
-    if let Some(content) = &frame.content
-    {
-        let content_str = format!("{}", content);
-        for line in content_str.lines()
-        {
-            if line.is_empty() == false
-            {
-                output.push_str(&format!("{}    {}\n", indent, line));
-            }
-            else
-            {
-                output.push('\n');
-            }
-        }
-    }
-    else
-    {
-        // Fallback for unparsed frames
-        if let Some(text) = frame.get_text()
-        {
-            if text.is_empty() == false
-            {
-                output.push_str(&format!("{}    Text: \"{}\"\n", indent, text));
-            }
-        }
-        else if let Some(url) = frame.get_url()
-        {
-            output.push_str(&format!("{}    URL: \"{}\"\n", indent, url));
-        }
-    }
-
-    // Display hexdump
-    output.push_str(&format!("{}    Raw data:\n", indent));
-
-    // Limit hexdump for APIC frames (cover art) to 128 bytes
-    let hexdump = if frame.id == "APIC"
-    {
-        crate::hexdump::format_hexdump_limited(&frame.data, 0, Some(128))
-    }
-    else
-    {
-        crate::hexdump::format_hexdump(&frame.data, 0)
-    };
-
-    for line in hexdump.lines()
-    {
-        output.push_str(&format!("{}    {}\n", indent, line));
-    }
-
-    // Add newline for separation between embedded frames
-    output.push('\n');
-
-    output
 }

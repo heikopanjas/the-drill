@@ -8,7 +8,8 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::text_encoding::{TextEncoding, decode_text_with_encoding}
+    id3v2::text_encoding::{TextEncoding, decode_text_with_encoding},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -59,12 +60,12 @@ impl fmt::Display for TextFrame
             writeln!(f, "Values ({} strings):", self.strings.len())?;
             for (i, string) in self.strings.iter().enumerate()
             {
-                writeln!(f, "  [{}] \"{}\"", i + 1, string)?;
+                writeln!(f, "  [{}] \"{}\"", i + 1, Printable(string))?;
             }
         }
         else if self.text.is_empty() == false
         {
-            writeln!(f, "Value: \"{}\"", self.text)?;
+            writeln!(f, "Value: \"{}\"", Printable(&self.text))?;
         }
         Ok(())
     }

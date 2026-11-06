@@ -35,9 +35,11 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 
 - **Automatic format detection**: ID3v2.3/2.4 tags from their 10-byte header, ISOBMFF structurally, and MPEG audio without a tag from its frame sync; files too short for any format are reported as Unknown. `--format` overrides detection
 - **Modular architecture** with pluggable dissector system
-- **Colored diagnostic output** for enhanced readability
+- **Colored output on terminals only**: colors are used when the stream is a terminal, and `--color always|never` overrides the detection
+- **Safe text output**: control and bidirectional formatting characters in file-provided text are shown escaped (`\u{1b}`, `\n`), so metadata cannot control the terminal
+- **Pipe-friendly**: a reader that closes the output early, such as `head`, ends the dissection quietly with exit status 0
 - **Granular output control** with `--header`, `--data`, `--verbose`, `--dump`, and `--all` options
-- **Hexdump display** for low-level binary inspection
+- **Hexdump display** for low-level binary inspection, with file offsets: ID3v2 frame and dump offsets are absolute file positions (mapped back through ID3v2.3 tag-level unsynchronisation), frame headers show their size bytes as stored, data whose unsynchronisation was undone is labelled "Decoded data", and ISOBMFF dumps start at the payload's file offset
 - **Technical box filtering** to focus on metadata (hides mdat, free, sample tables by default)
 - **Diagnostics on standard error** for malformed, unsupported and resource-limited structures, each with its box or frame path and offset; dissection continues past problems wherever the next structure can be located
 - **Scriptable exit status**: 0 when no known structure is malformed, 2 when the dissection completed but found malformed structures, 1 when the file could not be dissected at all
@@ -132,6 +134,7 @@ Options:
   -v, --verbose     Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stz2, stco, co64, ctts, stss)
   -d, --dump        Display hexdump of frame/box data for low-level analysis
   --format <FORMAT> Dissect as this format instead of detecting it [possible values: id3v2.3, id3v2.4, isobmff]
+  --color <COLOR>   When to color the output [default: auto] [possible values: auto, always, never]
   -h, --help        Print help
   -V, --version     Print version
 ```
@@ -405,7 +408,7 @@ Crashing inputs are written to `fuzz/artifacts/`; add each one as a regression t
 
 - **anyhow 1.0** - Error handling with context chains
 - **clap 4.5** - Command-line argument parsing with derive features
-- **owo-colors 4.1** - Enhanced colored terminal output
+- **owo-colors 4.1** - Colored terminal output, with terminal detection (`supports-colors` feature)
 - **proptest 1** (development only) - Property-based robustness tests
 
 ### Development Guidelines

@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use owo_colors::OwoColorize;
+use owo_colors::{OwoColorize, Stream, Style};
 
 use crate::{
     Result,
@@ -12,6 +12,7 @@ use crate::{
     cli::DissectOptions,
     diagnostic::{DiagnosticKind, DissectReport, DissectSession, child_path},
     dissection::DissectedFormat,
+    hexdump::HexDump,
     isobmff::{
         r#box::IsobmffBox,
         container::{ContainerKind, MAX_PREFIX_LEN},
@@ -70,11 +71,25 @@ impl IsobmffBox
         // Color code based on box type
         if self.is_container == true
         {
-            writeln!(f, "{}Box at offset 0x{:08X}: {} - Size: {} bytes", indent_str, self.offset, box_info.cyan(), self.size)?;
+            writeln!(
+                f,
+                "{}Box at offset 0x{:08X}: {} - Size: {} bytes",
+                indent_str,
+                self.offset,
+                box_info.if_supports_color(Stream::Stdout, |text| text.cyan()),
+                self.size
+            )?;
         }
         else if matches!(self.box_type.as_bytes(), b"ftyp" | b"mdat")
         {
-            writeln!(f, "{}Box at offset 0x{:08X}: {} - Size: {} bytes", indent_str, self.offset, box_info.yellow(), self.size)?;
+            writeln!(
+                f,
+                "{}Box at offset 0x{:08X}: {} - Size: {} bytes",
+                indent_str,
+                self.offset,
+                box_info.if_supports_color(Stream::Stdout, |text| text.yellow()),
+                self.size
+            )?;
         }
         else
         {
@@ -99,11 +114,17 @@ impl IsobmffBox
         // Show the retained bytes as a hexdump, noting when a leaf payload was only partly kept
         if show_dump == true && self.data.is_empty() == false
         {
-            writeln!(f, "{}    Raw data:", indent_str)?;
-            for line in crate::hexdump::format_hexdump(&self.data, 0).lines()
+            let label = if self.is_container == true
             {
-                writeln!(f, "{}    {}", indent_str, line)?;
+                "Raw data (before the first child)"
             }
+            else
+            {
+                "Raw data"
+            };
+            writeln!(f, "{}    {}:", indent_str, label)?;
+            let dump_indent = format!("{}    ", indent_str);
+            write!(f, "{}", HexDump { data: &self.data, base_offset: self.offset + self.header_size, indent: &dump_indent })?;
             if self.is_container == false && (self.data.len() as u64) < self.data_size()
             {
                 writeln!(f, "{}    ... {} of {} bytes shown", indent_str, self.data.len(), self.data_size())?;
@@ -535,7 +556,7 @@ pub fn render_boxes(boxes: &[IsobmffBox], options: &DissectOptions, out: &mut dy
 {
     if options.show_header == true
     {
-        writeln!(out, "\n{}", "ISO Base Media File Format Header:".bright_cyan().bold())?;
+        writeln!(out, "\n{}", "ISO Base Media File Format Header:".if_supports_color(Stream::Stdout, |text| text.style(Style::new().bright_cyan().bold())))?;
         if let Some(ftyp) = boxes.first() &&
             ftyp.box_type == b"ftyp"
         {
@@ -546,7 +567,7 @@ pub fn render_boxes(boxes: &[IsobmffBox], options: &DissectOptions, out: &mut dy
 
     if options.show_data == true
     {
-        writeln!(out, "{}\n", "Box Structure:".bright_cyan().bold())?;
+        writeln!(out, "{}\n", "Box Structure:".if_supports_color(Stream::Stdout, |text| text.style(Style::new().bright_cyan().bold())))?;
         for isobmff_box in boxes
         {
             write!(out, "{}", VerboseBoxDisplay { box_ref: isobmff_box, verbose: options.show_verbose, show_dump: options.show_dump })?;
@@ -1183,5 +1204,18 @@ mod tests
         assert!(matches!(&items[0].content, Some(IsobmffContent::MetadataItemKey(item)) if item.key.name == "com.apple.quicktime.title"));
         assert!(items[1].content.is_none());
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "meta/ilst/\\x00\\x00\\x00\\x02")]);
+    }
+
+    #[test]
+    fn test_dumps_use_payload_file_offsets()
+    {
+        // The uuid payload starts after the 8-byte header and the 16-byte user type
+        let (boxes, _) = walk(&[ftyp(), isobmff_box(b"uuid", &[&[0; 16][..], b"abcd"].concat())].concat());
+        let rendered = VerboseBoxDisplay { box_ref: &boxes[1], verbose: true, show_dump: true }.to_string();
+        assert!(rendered.contains("    Raw data:\n    0000002C  61 62 63 64"), "{}", rendered);
+
+        let (boxes, _) = walk(&isobmff_box(b"dref", &dref_payload(1, &url_entry())));
+        let rendered = VerboseBoxDisplay { box_ref: &boxes[0], verbose: true, show_dump: true }.to_string();
+        assert!(rendered.contains("Raw data (before the first child):\n    00000008"), "{}", rendered);
     }
 }

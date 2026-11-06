@@ -2,9 +2,9 @@
 
 use std::{fmt, io::Write};
 
-use owo_colors::OwoColorize;
+use owo_colors::{OwoColorize, Stream};
 
-use crate::limits::Budget;
+use crate::{limits::Budget, printable::Printable};
 
 /// Category of a dissection diagnostic
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl fmt::Display for Diagnostic
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        write!(f, "{} '{}' at offset 0x{:08X}: {}", self.kind, self.path, self.offset, self.message)
+        write!(f, "{} '{}' at offset 0x{:08X}: {}", self.kind, Printable(&self.path), self.offset, Printable(&self.message))
     }
 }
 
@@ -141,8 +141,9 @@ impl DissectReport
         {
             match diagnostic.kind
             {
-                | DiagnosticKind::Malformed => writeln!(out, "{} {}", "✗".red(), diagnostic)?,
-                | DiagnosticKind::Unsupported | DiagnosticKind::LimitExceeded => writeln!(out, "{} {}", "!".yellow(), diagnostic)?
+                | DiagnosticKind::Malformed => writeln!(out, "{} {}", "✗".if_supports_color(Stream::Stderr, |text| text.red()), diagnostic)?,
+                | DiagnosticKind::Unsupported | DiagnosticKind::LimitExceeded =>
+                    writeln!(out, "{} {}", "!".if_supports_color(Stream::Stderr, |text| text.yellow()), diagnostic)?,
             }
         }
         Ok(())

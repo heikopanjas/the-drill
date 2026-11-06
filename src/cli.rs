@@ -48,7 +48,24 @@ pub struct DissectArgs
 
     /// Dissect as this format instead of detecting it
     #[arg(long, value_enum)]
-    pub format: Option<FormatOverride>
+    pub format: Option<FormatOverride>,
+
+    /// When to color the output
+    #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
+    pub color: ColorChoice
+}
+
+/// When output is colored
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorChoice
+{
+    /// Color streams that are terminals
+    #[default]
+    Auto,
+    /// Always color
+    Always,
+    /// Never color
+    Never
 }
 
 /// Format that `--format` selects instead of automatic detection

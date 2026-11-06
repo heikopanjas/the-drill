@@ -5,7 +5,7 @@ use std::fmt;
 /// Structure: Owner identifier + Identifier
 use anyhow::anyhow;
 
-use crate::{Result, id3v2::text_encoding::decode_iso88591_string};
+use crate::{Result, id3v2::text_encoding::decode_iso88591_string, printable::Printable};
 
 #[derive(Debug, Clone)]
 pub struct UniqueFileIdFrame
@@ -53,7 +53,7 @@ impl fmt::Display for UniqueFileIdFrame
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        writeln!(f, "Owner: \"{}\"", self.owner_identifier)?;
+        writeln!(f, "Owner: \"{}\"", Printable(&self.owner_identifier))?;
         writeln!(f, "Identifier: {} bytes", self.identifier.len())?;
         Ok(())
     }

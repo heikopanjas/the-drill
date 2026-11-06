@@ -5,13 +5,14 @@ use std::io::Write;
 use crate::{
     Result,
     cli::DissectOptions,
-    hexdump::{format_hexdump, format_hexdump_limited},
+    hexdump::HexDump,
     id3v2::{
         frame::{Id3v2Frame, Id3v2FrameContent},
-        frames::chapter::{display_embedded_frame_with_dump, format_timestamp},
+        frames::chapter::format_timestamp,
         tag::{FLAG_EXPERIMENTAL, FLAG_EXTENDED_HEADER, FLAG_FOOTER, FLAG_UNSYNCHRONISATION, Id3v2Tag, Id3v2TagBody},
-        tools::display_frame_header
-    }
+        tools::{FrameHeaderLine, get_frame_description}
+    },
+    printable::Printable
 };
 
 /// Hexdump byte limit for attached pictures, which are usually large binary images
@@ -125,13 +126,13 @@ fn render_body(tag: &Id3v2Tag, body: &Id3v2TagBody, options: &DissectOptions, ou
 
     for frame in &body.frames
     {
-        display_frame_header(out, frame, "    ")?;
+        write!(out, "{}", FrameHeaderLine { frame, indent: "    " })?;
         render_frame(frame, options, out)?;
     }
 
     if let Some(offset) = body.padding_offset
     {
-        writeln!(out, "  Reached padding or end of frames at position 0x{:08X}", offset)?;
+        writeln!(out, "  Reached padding or end of frames at position {}", offset)?;
     }
     Ok(())
 }
@@ -149,7 +150,7 @@ fn render_frame(frame: &Id3v2Frame, options: &DissectOptions, out: &mut dyn Writ
     {
         | Some(Id3v2FrameContent::Chapter(chapter)) =>
         {
-            writeln!(out, "    Element ID: \"{}\"", chapter.element_id)?;
+            writeln!(out, "    Element ID: \"{}\"", Printable(&chapter.element_id))?;
             writeln!(
                 out,
                 "    Time: {} - {} (duration: {})",
@@ -161,12 +162,12 @@ fn render_frame(frame: &Id3v2Frame, options: &DissectOptions, out: &mut dyn Writ
             {
                 writeln!(out, "    Byte offsets: {} - {}", chapter.start_offset, chapter.end_offset)?;
             }
-            render_raw_data(frame, out)?;
+            render_raw_data(frame, "    ", out)?;
             render_sub_frames(&chapter.sub_frames, out)
         }
         | Some(Id3v2FrameContent::TableOfContents(toc)) =>
         {
-            writeln!(out, "    Element ID: \"{}\"", toc.element_id)?;
+            writeln!(out, "    Element ID: \"{}\"", Printable(&toc.element_id))?;
             if toc.top_level == true
             {
                 writeln!(out, "    Flags: Top-level TOC")?;
@@ -177,38 +178,71 @@ fn render_frame(frame: &Id3v2Frame, options: &DissectOptions, out: &mut dyn Writ
             }
             if toc.child_element_ids.is_empty() == false
             {
-                let children: Vec<String> = toc.child_element_ids.iter().enumerate().map(|(i, id)| format!("[{}] \"{}\"", i + 1, id)).collect();
+                let children: Vec<String> = toc.child_element_ids.iter().enumerate().map(|(i, id)| format!("[{}] \"{}\"", i + 1, Printable(id))).collect();
                 writeln!(out, "    Child elements ({}): {}", toc.child_element_ids.len(), children.join(", "))?;
             }
-            render_raw_data(frame, out)?;
+            render_raw_data(frame, "    ", out)?;
             render_sub_frames(&toc.sub_frames, out)
         }
         | _ =>
         {
             write!(out, "    {}", frame)?;
-            render_raw_data(frame, out)
+            render_raw_data(frame, "    ", out)
         }
     }
 }
 
-/// Writes a frame's raw data as a hexdump; attached pictures are truncated
-fn render_raw_data(frame: &Id3v2Frame, out: &mut dyn Write) -> Result<()>
+/// Writes a frame's data as a hexdump at `indent`; attached pictures are limited to their first bytes
+///
+/// Data stored unchanged in the file are shown as raw data with file offsets. Data whose unsynchronisation was undone
+/// are shown as decoded data with offsets from their start.
+fn render_raw_data(frame: &Id3v2Frame, indent: &str, out: &mut dyn Write) -> Result<()>
 {
-    writeln!(out, "    Raw data:")?;
-    let hexdump = if frame.id == "APIC"
+    let (label, base_offset) = match frame.data_offset
     {
-        format_hexdump_limited(&frame.data, 0, Some(PICTURE_DUMP_LIMIT))
+        | Some(offset) => ("Raw data", offset),
+        | None => ("Decoded data", 0)
+    };
+    let limit = if frame.id == "APIC"
+    {
+        PICTURE_DUMP_LIMIT
     }
     else
     {
-        format_hexdump(&frame.data, 0)
+        frame.data.len()
     };
-    for line in hexdump.lines()
+    let shown = &frame.data[..frame.data.len().min(limit)];
+
+    writeln!(out, "{}{}:", indent, label)?;
+    write!(out, "{}", HexDump { data: shown, base_offset, indent })?;
+    if shown.len() < frame.data.len()
     {
-        writeln!(out, "    {}", line)?;
+        writeln!(out, "{}... {} of {} bytes shown", indent, shown.len(), frame.data.len())?;
     }
     writeln!(out)?;
     Ok(())
+}
+
+/// Writes an embedded frame at `indent`: header line, frame line, decoded content and data
+fn render_embedded_frame(frame: &Id3v2Frame, indent: &str, out: &mut dyn Write) -> Result<()>
+{
+    write!(out, "{}", FrameHeaderLine { frame, indent })?;
+    writeln!(out, "{}Frame: {} ({}) - Size: {} bytes", indent, frame.id, get_frame_description(&frame.id), frame.size)?;
+    if let Some(content) = &frame.content
+    {
+        for line in content.to_string().lines()
+        {
+            if line.is_empty() == false
+            {
+                writeln!(out, "{}    {}", indent, line)?;
+            }
+            else
+            {
+                writeln!(out)?;
+            }
+        }
+    }
+    render_raw_data(frame, &format!("{}    ", indent), out)
 }
 
 /// Writes the embedded frames of a CHAP or CTOC frame with their hexdumps
@@ -220,8 +254,39 @@ fn render_sub_frames(sub_frames: &[Id3v2Frame], out: &mut dyn Write) -> Result<(
         writeln!(out)?;
         for sub_frame in sub_frames
         {
-            write!(out, "{}", display_embedded_frame_with_dump(sub_frame, "        "))?;
+            render_embedded_frame(sub_frame, "        ", out)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::id3v2::frame::FrameOffset;
+
+    /// Renders the data dump of a frame with the given data position
+    fn dump(id: &str, data: Vec<u8>, data_offset: Option<u64>) -> String
+    {
+        let mut frame = Id3v2Frame::new(id.to_string(), [0; 4], data.len() as u32, 0, FrameOffset::File(10));
+        frame.data = data;
+        frame.data_offset = data_offset;
+        let mut out = Vec::new();
+        render_raw_data(&frame, "  ", &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn test_dump_labels_and_offsets()
+    {
+        let raw = dump("TIT2", b"\x03abc".to_vec(), Some(20));
+        assert!(raw.starts_with("  Raw data:\n  00000014  03 61 62 63"), "{}", raw);
+
+        let decoded = dump("TIT2", b"\x03abc".to_vec(), None);
+        assert!(decoded.starts_with("  Decoded data:\n  00000000  03 61"), "{}", decoded);
+
+        let picture = dump("APIC", vec![0xAB; 300], Some(20));
+        assert!(picture.contains("  ... 128 of 300 bytes shown\n"), "{}", picture);
+    }
 }

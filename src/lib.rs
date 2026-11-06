@@ -15,11 +15,12 @@ mod isobmff;
 mod limits;
 mod media_dissector;
 mod mpeg_audio_dissector;
+mod printable;
 #[cfg(test)] mod test_fixtures;
 mod unknown_dissector;
 
 pub use anyhow::Result;
-pub use cli::{Cli, Commands, DissectArgs, DissectOptions, FormatOverride};
+pub use cli::{Cli, ColorChoice, Commands, DissectArgs, DissectOptions, FormatOverride};
 pub use diagnostic::{Diagnostic, DiagnosticKind, DissectReport};
 pub use dissect::{dissect_file, dissect_source};
 pub use dissection::Dissection;

@@ -15,6 +15,40 @@ use crate::{
     }
 };
 
+/// Position of a frame header
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameOffset
+{
+    /// Absolute offset in the file
+    File(u64),
+    /// Offset within transformed data of the containing frame, which has no direct file position
+    Decoded(u64)
+}
+
+impl FrameOffset
+{
+    /// Returns the numeric offset, absolute or within decoded data
+    pub fn value(&self) -> u64
+    {
+        match self
+        {
+            | FrameOffset::File(offset) | FrameOffset::Decoded(offset) => *offset
+        }
+    }
+}
+
+impl fmt::Display for FrameOffset
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        match self
+        {
+            | FrameOffset::File(offset) => write!(f, "0x{:08X}", offset),
+            | FrameOffset::Decoded(offset) => write!(f, "0x{:08X} (in decoded data)", offset)
+        }
+    }
+}
+
 /// Decoding state of one frame, shared with the frames embedded in it
 ///
 /// Top-level frames have depth 0; each CHAP/CTOC level increments it. The session is shared by the whole tag so
@@ -28,8 +62,10 @@ pub struct FrameContext<'a>
     pub depth:         usize,
     /// Diagnostic path of the frame being decoded, such as `CHAP/TIT2`
     pub path:          String,
-    /// Offset of the frame being decoded, as shown in the dissection output
-    pub offset:        usize,
+    /// Position of the frame being decoded
+    pub offset:        FrameOffset,
+    /// File offset of the frame data, when the data are the bytes stored in the file
+    pub data_offset:   Option<u64>,
     /// Budget and diagnostics of the current dissection
     pub session:       &'a mut DissectSession
 }
@@ -85,27 +121,31 @@ impl fmt::Display for Id3v2FrameContent
 pub struct Id3v2Frame
 {
     /// Four-character frame identifier (e.g., "TIT2", "TPE1", "TALB")
-    pub id:      String,
-    /// Size of the frame data (excluding header)
-    pub size:    u32,
+    pub id:          String,
+    /// Size bytes as stored in the frame header: synchsafe in ID3v2.4, big-endian in ID3v2.3
+    pub size_bytes:  [u8; 4],
+    /// Size of the frame on disk, excluding the header
+    pub size:        u32,
     /// Frame flags (meaning varies by ID3v2 version)
-    pub flags:   u16,
-    /// Frame offset in the file (for top-level frames) or within parent frame (for embedded frames)
-    pub offset:  Option<usize>,
+    pub flags:       u16,
+    /// Position of the frame header
+    pub offset:      FrameOffset,
     /// Frame data after its format transformations were undone, without the additions after the header
-    pub data:    Vec<u8>,
+    pub data:        Vec<u8>,
+    /// File offset of `data`, when the data are the bytes stored in the file rather than a transformed copy
+    pub data_offset: Option<u64>,
     /// Format flags and the additions they introduce
-    pub format:  FrameFormat,
+    pub format:      FrameFormat,
     /// Parsed frame content (if successfully parsed)
-    pub content: Option<Id3v2FrameContent>
+    pub content:     Option<Id3v2FrameContent>
 }
 
 impl Id3v2Frame
 {
-    /// Create a new ID3v2 frame with offset information
-    pub fn new_with_offset(id: String, size: u32, flags: u16, offset: usize, data: Vec<u8>) -> Self
+    /// Creates a frame from its header fields, without data
+    pub fn new(id: String, size_bytes: [u8; 4], size: u32, flags: u16, offset: FrameOffset) -> Self
     {
-        Self { id, size, flags, offset: Some(offset), data, format: FrameFormat::default(), content: None }
+        Self { id, size_bytes, size, flags, offset, data: Vec::new(), data_offset: None, format: FrameFormat::default(), content: None }
     }
 
     /// Parse frame content based on frame ID

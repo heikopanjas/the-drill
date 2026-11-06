@@ -9,7 +9,8 @@ use anyhow::anyhow;
 use crate::id3v2::text_encoding::decode_iso88591_string;
 use crate::{
     Result,
-    id3v2::frame::{FrameContext, Id3v2Frame}
+    id3v2::frame::{FrameContext, Id3v2Frame},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -92,7 +93,7 @@ impl TableOfContentsFrame
         // Parse embedded sub-frames (rest of the data)
         let sub_frames = if pos < data.len()
         {
-            crate::id3v2::walker::parse_embedded_frames(&data[pos..], context)
+            crate::id3v2::walker::parse_embedded_frames(&data[pos..], pos, context)
         }
         else
         {
@@ -119,7 +120,7 @@ impl fmt::Display for TableOfContentsFrame
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        writeln!(f, "Element ID: \"{}\"", self.element_id)?;
+        writeln!(f, "Element ID: \"{}\"", Printable(&self.element_id))?;
         writeln!(f, "Flags: Top-level: {}, Ordered: {}", self.top_level, self.ordered)?;
 
         // Display child elements on a single line
@@ -130,7 +131,7 @@ impl fmt::Display for TableOfContentsFrame
             {
                 write!(f, ", ")?;
             }
-            write!(f, "[{}] \"{}\"", i + 1, child_id)?;
+            write!(f, "[{}] \"{}\"", i + 1, Printable(child_id))?;
         }
         writeln!(f)?; // End the line after all child elements
 

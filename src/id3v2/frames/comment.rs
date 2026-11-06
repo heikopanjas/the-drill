@@ -7,7 +7,8 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::text_encoding::{TextEncoding, split_terminated_text}
+    id3v2::text_encoding::{TextEncoding, split_terminated_text},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -50,9 +51,9 @@ impl fmt::Display for CommentFrame
         writeln!(f, "Language: \"{}\"", self.language)?;
         if self.description.is_empty() == false
         {
-            writeln!(f, "Description: \"{}\"", self.description)?;
+            writeln!(f, "Description: \"{}\"", Printable(&self.description))?;
         }
-        writeln!(f, "Text: \"{}\"", self.text)?;
+        writeln!(f, "Text: \"{}\"", Printable(&self.text))?;
         Ok(())
     }
 }

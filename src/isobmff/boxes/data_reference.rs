@@ -3,7 +3,8 @@ use std::fmt;
 use crate::{
     Result,
     byte_reader::ByteReader,
-    isobmff::fields::{FullBoxHeader, check_padding, read_null_terminated}
+    isobmff::fields::{FullBoxHeader, check_padding, read_null_terminated},
+    printable::Printable
 };
 
 /// Data Reference Box (dref) prefix: FullBox header and the number of data entries that follow
@@ -92,7 +93,7 @@ impl fmt::Display for UrlEntryBox
         writeln!(f, "Flags: 0x{:06X}", self.flags)?;
         match &self.location
         {
-            | Some(location) => writeln!(f, "Location: {}", location)?,
+            | Some(location) => writeln!(f, "Location: {}", Printable(location))?,
             | None => writeln!(f, "Location: (data in same file)")?
         }
         Ok(())
@@ -147,10 +148,10 @@ impl fmt::Display for UrnEntryBox
     {
         writeln!(f, "Version: {}", self.version)?;
         writeln!(f, "Flags: 0x{:06X}", self.flags)?;
-        writeln!(f, "Name: {}", self.name)?;
+        writeln!(f, "Name: {}", Printable(&self.name))?;
         if let Some(location) = &self.location
         {
-            writeln!(f, "Location: {}", location)?;
+            writeln!(f, "Location: {}", Printable(location))?;
         }
         Ok(())
     }

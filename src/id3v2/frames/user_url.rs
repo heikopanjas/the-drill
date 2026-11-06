@@ -7,7 +7,8 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_text_terminator}
+    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_text_terminator},
+    printable::Printable
 };
 
 #[derive(Debug, Clone)]
@@ -52,8 +53,8 @@ impl fmt::Display for UserUrlFrame
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Encoding: {}", self.encoding)?;
-        writeln!(f, "Description: \"{}\"", self.description)?;
-        writeln!(f, "URL: \"{}\"", self.url)?;
+        writeln!(f, "Description: \"{}\"", Printable(&self.description))?;
+        writeln!(f, "URL: \"{}\"", Printable(&self.url))?;
         Ok(())
     }
 }
