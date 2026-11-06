@@ -126,7 +126,7 @@ mod tests
     use crate::{
         cli::DissectOptions,
         dissect::dissect_source,
-        test_fixtures::{ftyp, full_box_payload, isobmff_box}
+        test_fixtures::{ftyp, full_box_payload, isobmff_box, visual_sample_entry}
     };
 
     /// Builds a table box payload: FullBox header, entry count and 32-bit fields
@@ -139,7 +139,7 @@ mod tests
     /// Builds a consistent table set: one sample description, 4 samples in 2 chunks of 2, each 10 bytes
     fn consistent_tables() -> Vec<Vec<u8>>
     {
-        let stsd_entries = [&1u32.to_be_bytes()[..], &isobmff_box(b"avc1", &[])].concat();
+        let stsd_entries = [&1u32.to_be_bytes()[..], &visual_sample_entry(b"avc1", &[])].concat();
         vec![
             isobmff_box(b"stsd", &full_box_payload(0, 0, &stsd_entries)),
             table(b"stts", 0, 1, &[4, 1000]),

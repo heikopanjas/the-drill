@@ -83,6 +83,7 @@ See skill: `git-workflow`
   - `src/diagnostic.rs` - `Diagnostic`, `DiagnosticKind` (malformed, unsupported, limit exceeded), `DissectReport` and the per-dissection `DissectSession` (budget plus report)
   - `src/test_fixtures.rs` - Byte-level ISOBMFF/ID3v2 fixture builders shared by unit tests, integration tests and fuzz targets
   - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
+  - `src/bit_reader.rs` - Bounds-checked big-endian bit reader for packed fields (AudioSpecificConfig, dac3, dec3, FLAC STREAMINFO)
   - `src/limits.rs` - Dissection resource limits and the per-dissection budget
   - `src/media_dissector.rs` - Common trait for all dissectors, the `ReadSeek` source trait and `source_len`
   - `src/dissector_builder.rs` - Dissector selection: `--format` override or detection through each dissector's `can_handle`
@@ -131,7 +132,20 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/data_reference.rs` - DataReferenceBox (dref prefix), UrlEntryBox, UrnEntryBox
   - `src/isobmff/boxes/item_protection.rs` - ItemProtectionBox (ipro prefix)
   - `src/isobmff/boxes/meta.rs` - MetaBox (meta layout: ISO FullBox or QuickTime)
-  - `src/isobmff/boxes/sample_description.rs` - SampleDescriptionBox (stsd)
+  - `src/isobmff/boxes/sample_description.rs` - SampleDescriptionBox (stsd prefix; the sample entries are its children)
+  - `src/isobmff/sample_entry.rs` - Sample entry layouts (visual, audio in ISO and QuickTime v0/v1/v2 forms, tx3g, wvtt, other) and `sample_entry_kind`, which picks the layout from the track handler
+  - `src/isobmff/boxes/avc_configuration.rs` - AvcConfigurationBox (avcC) and the parameter set helpers shared with hvcC
+  - `src/isobmff/boxes/hevc_configuration.rs` - HevcConfigurationBox (hvcC)
+  - `src/isobmff/boxes/av1_configuration.rs` - Av1ConfigurationBox (av1C)
+  - `src/isobmff/boxes/vp_configuration.rs` - VpConfigurationBox (vpcC, version 1)
+  - `src/isobmff/boxes/es_descriptor.rs` - ElementaryStreamDescriptorBox (esds): bounded descriptor tree and the MPEG-4 AudioSpecificConfig
+  - `src/isobmff/boxes/dolby_audio.rs` - Ac3SpecificBox (dac3), Eac3SpecificBox (dec3)
+  - `src/isobmff/boxes/opus_specific.rs` - OpusSpecificBox (dOps)
+  - `src/isobmff/boxes/flac_specific.rs` - FlacSpecificBox (dfLa)
+  - `src/isobmff/boxes/alac_specific.rs` - AlacSpecificBox (alac configuration inside the alac sample entry)
+  - `src/isobmff/boxes/visual_properties.rs` - PixelAspectRatioBox (pasp), CleanApertureBox (clap), ColourInformationBox (colr) and the H.273 code names
+  - `src/isobmff/boxes/bit_rate.rs` - BitRateBox (btrt)
+  - `src/isobmff/boxes/hdr_metadata.rs` - MasteringDisplayBox (mdcv), ContentLightLevelBox (clli)
   - `src/isobmff/boxes/time_to_sample.rs` - TimeToSampleBox (stts) and CompositionOffsetBox (ctts), sharing `SampleRun`
   - `src/isobmff/boxes/sample_to_chunk.rs` - SampleToChunkBox (stsc)
   - `src/isobmff/boxes/sample_size.rs` - SampleSizeBox (stsz and compact stz2)
@@ -174,7 +188,7 @@ See skill: `git-workflow`
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with typed frame decoders and UTF-16 text support. ID3v2.3 undoes unsynchronisation for the whole tag; ID3v2.4 frame sizes count on-disk bytes, so its tag-level and frame-level unsynchronisation are undone per frame. Frame format additions are removed before decoding, compressed or encrypted frames stay opaque, and unknown but well-formed frame IDs are kept
-- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 38 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, children of `stsd` are sample entries whose layout follows the track handler (`TrackContext` in the walker scope), and `dref`/`ipro`/`meta`/`stsd`/sample entry prefixes are decoded before their children. 54 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support

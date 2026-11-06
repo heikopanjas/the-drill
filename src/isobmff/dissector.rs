@@ -19,6 +19,7 @@ use crate::{
         content::*,
         fourcc::FourCc,
         fragment_check::check_fragments,
+        sample_entry::sample_entry_kind,
         track_check::check_tracks
     },
     media_dissector::{MediaDissector, ReadSeek, source_len},
@@ -201,6 +202,7 @@ impl Walker<'_>
 
         let mut boxes = Vec::new();
         let mut current_offset = start_offset;
+        let mut track = scope.track;
 
         while current_offset < end_offset
         {
@@ -225,15 +227,30 @@ impl Walker<'_>
             }
 
             let mut isobmff_box = IsobmffBox::new(current_offset, header.box_type, header.user_type, header.size, header.header_size);
-            match ContainerKind::of(&header.box_type, scope.parent_type.as_ref())
+            let kind = if scope.parent_kind == Some(ContainerKind::SampleDescription)
+            {
+                sample_entry_kind(&header.box_type, track.handler.as_ref(), track.stsd_version)
+            }
+            else
+            {
+                ContainerKind::of(&header.box_type, scope.parent_type.as_ref())
+            };
+            match kind
             {
                 | Some(kind) =>
                 {
                     isobmff_box.is_container = true;
-                    let child_scope = Scope { path: &box_path, parent_type: Some(header.box_type), parent_kind: Some(kind), depth: scope.depth + 1 };
+                    let child_scope = Scope { path: &box_path, parent_type: Some(header.box_type), parent_kind: Some(kind), depth: scope.depth + 1, track };
                     self.parse_container(&mut isobmff_box, kind, child_scope)?;
                 }
                 | None => self.read_leaf(&mut isobmff_box, &scope, &box_path)?
+            }
+
+            // The media handler decides the layout of the sample entries in the sibling `minf`
+            if scope.parent_type.is_some_and(|parent| parent == b"mdia") &&
+                let Some(IsobmffContent::Handler(handler)) = &isobmff_box.content
+            {
+                track.handler = Some(handler.handler_type);
             }
 
             boxes.push(isobmff_box);
@@ -251,13 +268,19 @@ impl Walker<'_>
     /// # Errors
     ///
     /// Returns an error only if reading the source fails
-    fn parse_container(&mut self, isobmff_box: &mut IsobmffBox, kind: ContainerKind, scope: Scope) -> Result<()>
+    fn parse_container(&mut self, isobmff_box: &mut IsobmffBox, kind: ContainerKind, mut scope: Scope) -> Result<()>
     {
         let payload_start = isobmff_box.offset + isobmff_box.header_size;
         let payload_end = isobmff_box.offset + isobmff_box.size;
         let prefix_bytes = self.read_bytes(payload_start, isobmff_box.data_size().min(MAX_PREFIX_LEN as u64))?;
 
-        let prefix = match kind.decode_prefix(&prefix_bytes)
+        let mut problems = Vec::new();
+        let decoded = kind.decode_prefix(&prefix_bytes, &mut problems);
+        for problem in problems
+        {
+            self.session.report.push(DiagnosticKind::Malformed, scope.path, isobmff_box.offset, problem);
+        }
+        let prefix = match decoded
         {
             | Ok(prefix) => prefix,
             | Err(error) =>
@@ -267,6 +290,10 @@ impl Walker<'_>
                 return Ok(());
             }
         };
+        if let Some(IsobmffContent::SampleDescription(stsd)) = &prefix.content
+        {
+            scope.track.stsd_version = stsd.version;
+        }
         isobmff_box.data = prefix_bytes[..prefix.len].to_vec();
         isobmff_box.content = prefix.content;
         isobmff_box.children = self.parse_boxes(payload_start + prefix.len as u64, payload_end, scope)?;
@@ -445,10 +472,33 @@ impl IsobmffDissector
     /// opaque.
     fn leaf_decoder(box_type: &FourCc, scope: &Scope) -> Option<LeafDecoder>
     {
+        // A child of stsd without a known layout is a sample entry of which only the common fields are decoded
+        if scope.parent_kind == Some(ContainerKind::SampleDescription)
+        {
+            return Some(|data, _, problems| SampleEntry::parse_other(data, problems).map(IsobmffContent::SampleEntry));
+        }
         let in_item = scope.parent_kind == Some(ContainerKind::MetadataItem);
         let in_freeform_item = in_item == true && scope.parent_type.is_some_and(|parent| parent == b"----");
+        // The ALAC configuration shares the type code of its sample entry, and QuickTime nests it in a 'wave' box
+        let in_audio_entry = matches!(scope.parent_kind, Some(ContainerKind::AudioSampleEntry { .. })) || scope.parent_type.is_some_and(|parent| parent == b"wave");
         let decoder: LeafDecoder = match box_type.as_bytes()
         {
+            | b"avcC" => |data, _, problems| AvcConfigurationBox::parse(data, problems).map(IsobmffContent::AvcConfiguration),
+            | b"hvcC" => |data, _, problems| HevcConfigurationBox::parse(data, problems).map(IsobmffContent::HevcConfiguration),
+            | b"av1C" => |data, _, problems| Av1ConfigurationBox::parse(data, problems).map(IsobmffContent::Av1Configuration),
+            | b"vpcC" => |data, _, problems| VpConfigurationBox::parse(data, problems).map(IsobmffContent::VpConfiguration),
+            | b"esds" => |data, _, problems| ElementaryStreamDescriptorBox::parse(data, problems).map(IsobmffContent::ElementaryStreamDescriptor),
+            | b"dac3" => |data, _, problems| Ac3SpecificBox::parse(data, problems).map(IsobmffContent::Ac3Specific),
+            | b"dec3" => |data, _, problems| Eac3SpecificBox::parse(data, problems).map(IsobmffContent::Eac3Specific),
+            | b"dOps" => |data, _, problems| OpusSpecificBox::parse(data, problems).map(IsobmffContent::OpusSpecific),
+            | b"dfLa" => |data, _, problems| FlacSpecificBox::parse(data, problems).map(IsobmffContent::FlacSpecific),
+            | b"pasp" => |data, _, problems| PixelAspectRatioBox::parse(data, problems).map(IsobmffContent::PixelAspectRatio),
+            | b"clap" => |data, _, problems| CleanApertureBox::parse(data, problems).map(IsobmffContent::CleanAperture),
+            | b"colr" => |data, _, problems| ColourInformationBox::parse(data, problems).map(IsobmffContent::ColourInformation),
+            | b"btrt" => |data, _, problems| BitRateBox::parse(data, problems).map(IsobmffContent::BitRate),
+            | b"mdcv" => |data, _, problems| MasteringDisplayBox::parse(data, problems).map(IsobmffContent::MasteringDisplay),
+            | b"clli" => |data, _, problems| ContentLightLevelBox::parse(data, problems).map(IsobmffContent::ContentLightLevel),
+            | b"alac" if in_audio_entry == true => |data, _, problems| AlacSpecificBox::parse(data, problems).map(IsobmffContent::AlacSpecific),
             | b"ftyp" | b"styp" => |data, _, problems| FileTypeBox::parse(data, problems).map(IsobmffContent::FileType),
             | b"mvhd" => |data, _, problems| MovieHeaderBox::parse(data, problems).map(IsobmffContent::MovieHeader),
             | b"tkhd" => |data, _, problems| TrackHeaderBox::parse(data, problems).map(IsobmffContent::TrackHeader),
@@ -457,7 +507,6 @@ impl IsobmffDissector
             | b"vmhd" => |data, _, problems| VideoMediaHeaderBox::parse(data, problems).map(IsobmffContent::VideoMediaHeader),
             | b"smhd" => |data, _, problems| SoundMediaHeaderBox::parse(data, problems).map(IsobmffContent::SoundMediaHeader),
             | b"nmhd" => |data, _, problems| NullMediaHeaderBox::parse(data, problems).map(IsobmffContent::NullMediaHeader),
-            | b"stsd" => |data, _, _| SampleDescriptionBox::parse(data).map(IsobmffContent::SampleDescription),
             | b"stts" => |data, _, problems| TimeToSampleBox::parse(data, problems).map(IsobmffContent::TimeToSample),
             | b"ctts" => |data, _, problems| CompositionOffsetBox::parse(data, problems).map(IsobmffContent::CompositionOffset),
             | b"stsc" => |data, _, problems| SampleToChunkBox::parse(data, problems).map(IsobmffContent::SampleToChunk),
@@ -548,13 +597,26 @@ struct Scope<'a>
     /// Container kind of the parent box, `None` at top level
     parent_kind: Option<ContainerKind>,
     /// Nesting depth of the sibling boxes
-    depth:       usize
+    depth:       usize,
+    /// What is known about the enclosing track
+    track:       TrackContext
 }
 
 impl Scope<'_>
 {
     /// Scope of the top-level boxes of a file
-    const TOP_LEVEL: Scope<'static> = Scope { path: "", parent_type: None, parent_kind: None, depth: 0 };
+    const TOP_LEVEL: Scope<'static> =
+        Scope { path: "", parent_type: None, parent_kind: None, depth: 0, track: TrackContext { handler: None, stsd_version: 0 } };
+}
+
+/// Facts about the enclosing track that decide the layout of its sample entries
+#[derive(Debug, Clone, Copy)]
+struct TrackContext
+{
+    /// Handler type from the track's `hdlr`, once it has been decoded
+    handler:      Option<FourCc>,
+    /// Version of the enclosing `stsd`
+    stsd_version: u8
 }
 
 /// Formats a 16-byte UUID in the canonical 8-4-4-4-12 hexadecimal form
@@ -655,7 +717,7 @@ mod tests
     use crate::{
         isobmff::itunes_metadata::ItunesContent,
         limits::{Budget, DissectLimits},
-        test_fixtures::{ftyp, full_box_payload, isobmff_box, raw_box_header, sample_isobmff_file}
+        test_fixtures::{ftyp, full_box_payload, isobmff_box, raw_box_header, sample_isobmff_file, visual_sample_entry}
     };
 
     /// Runs the box walker over a whole in-memory file with custom limits
@@ -839,11 +901,12 @@ mod tests
     #[test]
     fn test_walk_zero_sized_sample_entries_are_malformed()
     {
-        // Review probe stsd-zero: previously produced three identical entries from one header
+        // Review probe stsd-zero: previously produced three identical entries from one header. Entries are now child
+        // boxes: size 0 extends the entry to the end of stsd, which is too short for its visual fields
         let payload = full_box_payload(0, 0, &[&3u32.to_be_bytes()[..], &raw_box_header(0, b"avc1", None)].concat());
         let (boxes, session) = walk(&after_ftyp(&isobmff_box(b"stsd", &payload)));
-        assert!(boxes[1].content.is_none());
-        assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "stsd")]);
+        assert_eq!(boxes[1].children.len(), 1);
+        assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "stsd/avc1"), (DiagnosticKind::Malformed, "stsd")]);
     }
 
     #[test]
@@ -881,11 +944,65 @@ mod tests
         let all = flatten(&boxes);
         let decoded: Vec<String> = all.iter().filter(|b| b.content.is_some()).map(|b| b.box_type.to_string()).collect();
 
-        for expected in ["ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "dref", "url ", "stsd", "stts", "stsc", "stsz", "stco", "meta", "data"]
+        for expected in [
+            "ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "dref", "url ", "stsd", "avc1", "avcC", "colr", "pasp", "btrt", "stts", "stsc", "stsz", "stco",
+            "meta", "data"
+        ]
         {
             assert!(decoded.iter().any(|box_type| box_type == expected), "'{}' was not decoded; decoded: {:?}", expected, decoded);
         }
         assert!(session.report.diagnostics().is_empty(), "{:?}", session.report.diagnostics());
+    }
+
+    /// Builds an `mdia` with a handler of `handler` and an `stsd` holding `entries`
+    fn media_with_entries(handler: &[u8; 4], stsd_version: u8, entries: &[Vec<u8>]) -> Vec<u8>
+    {
+        let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], handler, &[0; 12], b"\0"].concat()));
+        let stsd = isobmff_box(b"stsd", &full_box_payload(stsd_version, 0, &[&(entries.len() as u32).to_be_bytes()[..], &entries.concat()].concat()));
+        isobmff_box(b"mdia", &[hdlr, isobmff_box(b"minf", &isobmff_box(b"stbl", &stsd))].concat())
+    }
+
+    /// Returns the sample entries of the single `stsd` in `boxes`
+    fn sample_entries(boxes: &[IsobmffBox]) -> Vec<&IsobmffBox>
+    {
+        flatten(boxes).into_iter().find(|b| b.box_type == b"stsd").map(|stsd| stsd.children.iter().collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn test_sample_entry_layout_follows_track_handler()
+    {
+        // An unknown format in a video track has the visual layout, so its configuration children are reached
+        let entry = visual_sample_entry(b"xyz1", &isobmff_box(b"pasp", &[0, 0, 0, 1, 0, 0, 0, 1]));
+        let (boxes, session) = walk(&media_with_entries(b"vide", 0, &[entry]));
+        let entries = sample_entries(&boxes);
+        assert!(matches!(entries[0].content, Some(IsobmffContent::SampleEntry(SampleEntry::Visual(_)))));
+        assert!(matches!(entries[0].children[0].content, Some(IsobmffContent::PixelAspectRatio(_))));
+        assert!(session.report.diagnostics().is_empty(), "{:?}", session.report.diagnostics());
+
+        // A QuickTime version 1 sound description with its 'wave' extension holding the ALAC configuration
+        let alac_config = isobmff_box(b"alac", &full_box_payload(0, 0, &[&[0, 0, 0x10, 0, 0, 16, 40, 10, 14, 2, 0, 255][..], &[0; 12]].concat()));
+        let audio_prefix = [&[0, 0, 0, 0, 0, 0, 0, 1, 0, 1][..], &[0; 6], &[0, 2, 0, 16, 0xFF, 0xFE, 0, 0, 0xAC, 0x44, 0, 0], &[0; 16]].concat();
+        let entry = isobmff_box(b"alac", &[audio_prefix, isobmff_box(b"wave", &alac_config)].concat());
+        let (boxes, session) = walk(&media_with_entries(b"soun", 0, &[entry]));
+        let entries = sample_entries(&boxes);
+        assert!(matches!(&entries[0].content, Some(IsobmffContent::SampleEntry(SampleEntry::Audio(audio))) if audio.prefix_len() == 44));
+        assert!(matches!(entries[0].children[0].children[0].content, Some(IsobmffContent::AlacSpecific(_))));
+        assert!(session.report.diagnostics().is_empty(), "{:?}", session.report.diagnostics());
+    }
+
+    #[test]
+    fn test_sample_entries_without_known_layout_keep_common_fields()
+    {
+        let (boxes, session) = walk(&media_with_entries(b"tmcd", 0, &[isobmff_box(b"tmcd", &[0, 0, 0, 0, 0, 0, 0, 1, 9, 9])]));
+        let entries = sample_entries(&boxes);
+        assert!(entries[0].is_container == false);
+        assert!(matches!(entries[0].content, Some(IsobmffContent::SampleEntry(SampleEntry::Other { data_reference_index: 1, format_data_len: 2 }))));
+        assert!(session.report.diagnostics().is_empty());
+
+        // An audio entry of an unsupported version keeps its bytes and is reported once
+        let entry = isobmff_box(b"mp4a", &[&[0, 0, 0, 0, 0, 0, 0, 1, 0, 3][..], &[0; 18]].concat());
+        let (_, session) = walk(&media_with_entries(b"soun", 0, &[entry]));
+        assert_eq!(diagnostics(&session), [(DiagnosticKind::Unsupported, "mdia/minf/stbl/stsd/mp4a")]);
     }
 
     /// Builds a `dref` payload: FullBox header, declared entry count, then `entries`
@@ -1104,6 +1221,23 @@ mod tests
             ("ipro version 1", isobmff_box(b"ipro", &full_box_payload(1, 0, &[0; 2])), false, vec![Unsupported]),
             ("meta version 1", isobmff_box(b"meta", &full_box_payload(1, 0, &[])), false, vec![Unsupported]),
             ("styp valid", isobmff_box(b"styp", b"msdh\0\0\0\0msdh"), true, vec![]),
+            ("avcC version 0", isobmff_box(b"avcC", &[0; 7]), false, vec![Unsupported]),
+            ("hvcC truncated", isobmff_box(b"hvcC", &[1; 22]), false, vec![Malformed]),
+            ("av1C no marker", isobmff_box(b"av1C", &[0x01, 0, 0, 0]), true, vec![Malformed]),
+            ("vpcC version 0", isobmff_box(b"vpcC", &full_box_payload(0, 0, &[0; 8])), false, vec![Unsupported]),
+            ("esds empty", isobmff_box(b"esds", &full_box_payload(0, 0, &[])), true, vec![Malformed]),
+            ("dac3 truncated", isobmff_box(b"dac3", &[0x10, 0x3D]), false, vec![Malformed]),
+            ("dec3 truncated", isobmff_box(b"dec3", &[0x18]), false, vec![Malformed]),
+            ("dOps version 1", isobmff_box(b"dOps", &[1; 11]), false, vec![Unsupported]),
+            ("dfLa no streaminfo", isobmff_box(b"dfLa", &full_box_payload(0, 0, &[0x81, 0, 0, 0])), true, vec![Malformed]),
+            ("alac outside sample entry", isobmff_box(b"alac", &[0; 28]), false, vec![]),
+            ("pasp zero", isobmff_box(b"pasp", &[0; 8]), true, vec![Malformed]),
+            ("clap truncated", isobmff_box(b"clap", &[0; 31]), false, vec![Malformed]),
+            ("colr unknown type", isobmff_box(b"colr", b"abcd"), true, vec![]),
+            ("btrt trailing", isobmff_box(b"btrt", &[0; 13]), true, vec![Malformed]),
+            ("mdcv truncated", isobmff_box(b"mdcv", &[0; 23]), false, vec![Malformed]),
+            ("clli valid", isobmff_box(b"clli", &[0, 1, 0, 1]), true, vec![]),
+            ("stsd version 2", isobmff_box(b"stsd", &full_box_payload(2, 0, &[0; 4])), false, vec![Unsupported]),
             ("mehd version 2", isobmff_box(b"mehd", &full_box_payload(2, 0, &[0; 8])), false, vec![Unsupported]),
             ("trex track 0", isobmff_box(b"trex", &full_box_payload(0, 0, &[&[0; 7][..], &[1], &[0; 12]].concat())), true, vec![Malformed]),
             ("mfhd sequence 0", isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0; 4])), true, vec![Malformed]),

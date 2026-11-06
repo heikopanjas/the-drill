@@ -3,6 +3,7 @@
 // Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
 #![allow(clippy::bool_comparison)]
 
+mod bit_reader;
 mod byte_reader;
 mod cli;
 mod diagnostic;

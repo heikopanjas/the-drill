@@ -13,20 +13,30 @@ pub mod fields;
 pub mod fourcc;
 pub mod fragment_check;
 pub mod itunes_metadata;
+pub mod sample_entry;
 pub mod table;
 pub mod track_check;
 
 // Box type implementations
 pub mod boxes
 {
+    pub mod alac_specific;
+    pub mod av1_configuration;
+    pub mod avc_configuration;
+    pub mod bit_rate;
     pub mod chapter;
     pub mod chunk_offset;
     pub mod data_reference;
+    pub mod dolby_audio;
     pub mod edit_list;
+    pub mod es_descriptor;
     pub mod event_message;
     pub mod file_type;
+    pub mod flac_specific;
     pub mod fragment_random_access;
     pub mod handler;
+    pub mod hdr_metadata;
+    pub mod hevc_configuration;
     pub mod item_protection;
     pub mod keys;
     pub mod media_header;
@@ -35,6 +45,7 @@ pub mod boxes
     pub mod metadata_keys;
     pub mod movie_extends;
     pub mod movie_header;
+    pub mod opus_specific;
     pub mod producer_reference_time;
     pub mod sample_description;
     pub mod sample_size;
@@ -44,6 +55,8 @@ pub mod boxes
     pub mod time_to_sample;
     pub mod track_fragment;
     pub mod track_header;
+    pub mod visual_properties;
+    pub mod vp_configuration;
 }
 
 // Re-export commonly used types for convenience

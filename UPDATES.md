@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.10.0, sample entries and codec configuration, 16:32 CET)
+
+- fixed f16: `stsd` is a container; its sample entries take the visual or audio layout from the track handler (`vide`, `soun`), with format codes only as a fallback, and their configuration boxes are walked as children; audio entries support the iso v0/v1 and quicktime v0/v1/v2 layouts, including the quicktime `wave` extension
+- added typed decoders for avcC, hvcC, av1C, vpcC, esds (bounded descriptor tree with the aac audiospecificconfig), dac3, dec3 (with the atmos extension), dOps, dfLa, alac, pasp, clap, colr, btrt, mdcv and clli, and a shared `BitReader` for packed fields
+- fixed f26 labels: `mp4a` names its codec through esds instead of claiming aac, `dvhe` no longer claims profile 8, the avc variants describe in-band parameter sets and extractors; added names for prores, quicktime pcm, dOps, dfLa, wave, chan and enda
+- avcC reads the chroma and bit depth fields for every profile except baseline, main and extended, as current editions of iso/iec 14496-15 do; found with an ffmpeg high 4:4:4 file
+- rationale: step 13 of the review fix plan; decoded values were compared with ffprobe on ffmpeg-generated files for every codec family
+- version bump: 3.9.0 to 3.10.0 (MINOR - new decoded output; malformed sample entries that were silently accepted are now reported)
+
 ### 2026-11-06 (v3.9.0, fragmentation and indexing boxes, 16:10 CET)
 
 - added typed decoders for mehd, trex, mfhd, tfhd, tfdt, trun, sidx, ssix, tfra, mfro, prft and emsg; optional fields follow their flags and versions, trun data offsets and version 1 composition offsets are signed, and undefined tfhd/trun flags are reported as malformed

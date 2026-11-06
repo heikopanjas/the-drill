@@ -42,6 +42,18 @@ pub fn ftyp() -> Vec<u8>
     isobmff_box(b"ftyp", b"isom\0\0\0\0isom")
 }
 
+/// Builds a 16x16 visual sample entry of `format` with data reference index 1, followed by `children`
+pub fn visual_sample_entry(format: &[u8; 4], children: &[u8]) -> Vec<u8>
+{
+    let mut prefix = vec![0u8; 78];
+    prefix[7] = 1;
+    prefix[24..28].copy_from_slice(&[0, 16, 0, 16]);
+    prefix[28..36].copy_from_slice(&[0, 0x48, 0, 0, 0, 0x48, 0, 0]);
+    prefix[41] = 1;
+    prefix[74..78].copy_from_slice(&[0, 0x18, 0xFF, 0xFF]);
+    isobmff_box(format, &[prefix, children.to_vec()].concat())
+}
+
 /// Encodes `value` as a 4-byte ID3v2 synchsafe integer
 pub fn synchsafe(value: u32) -> [u8; 4]
 {
@@ -114,7 +126,10 @@ pub fn sample_isobmff_file() -> Vec<u8>
     let hdlr = |handler: &[u8; 4], name: &[u8]| isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], handler, &[0; 12], name].concat()));
 
     let mut stsd_entries = 1u32.to_be_bytes().to_vec();
-    stsd_entries.extend(isobmff_box(b"avc1", &[0; 8]));
+    let avcc = isobmff_box(b"avcC", &[1, 77, 0, 31, 0xFF, 0xE1, 0, 4, 0x67, 77, 0, 31, 1, 0, 2, 0x68, 0xEE]);
+    let colr = isobmff_box(b"colr", b"nclx\0\x01\0\x01\0\x01\0");
+    let configuration = [avcc, colr, isobmff_box(b"pasp", &[0, 0, 0, 1, 0, 0, 0, 1]), isobmff_box(b"btrt", &[0; 12])].concat();
+    stsd_entries.extend(visual_sample_entry(b"avc1", &configuration));
 
     let stbl = [
         isobmff_box(b"stsd", &full_box_payload(0, 0, &stsd_entries)),

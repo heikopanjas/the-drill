@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: step 12 (v3.9.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -805,7 +805,22 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   version/flag-dependent tests and cross-box default resolution. Acceptance:
   minimal init+media segments and malformed optional fields; compare summaries
   with a second mature implementation. Depends on 06/08.
-- [ ] **13 — Sample entries/configuration (F16, coverage D).** Implement base
+- [x] **13 — Sample entries/configuration (F16, coverage D).** Done in 3.10.0:
+  `stsd` is a container whose children are sample entries. Their layout
+  follows the track handler recorded from `hdlr` (visual for `vide`, audio
+  for `soun`, whatever the format code), with known format codes only as a
+  fallback, so sample entries are not classified globally. Visual, audio
+  (ISO v0/v1, QuickTime v0/v1/v2), `tx3g` and `wvtt` prefixes are validated
+  before the children are walked; other entries keep their common fields.
+  Typed decoders for `avcC`, `hvcC`, `av1C`, `vpcC`, `esds` (bounded
+  descriptor tree, AudioSpecificConfig), `dac3`, `dec3`, `dOps`, `dfLa`,
+  `alac`, `pasp`, `clap`, `colr`, `btrt`, `mdcv` and `clli`. F26 labels:
+  `mp4a` no longer claims AAC, `dvhe` no longer claims profile 8, and the AVC
+  variants describe in-band parameter sets and extractors correctly. Values
+  were compared with ffprobe on ffmpeg-generated H.264/AAC, HEVC HDR10, AV1,
+  VP9, Opus, FLAC, ALAC, AC-3, E-AC-3, MOV AAC and ProRes/PCM and tx3g files.
+  Original step text follows.
+  **13 — Sample entries/configuration (F16, coverage D).** Implement base
   visual/audio layouts before codec-specific children. Acceptance: nested config
   boxes are reachable and validated under correct parents. Depends on 05/08.
 - [ ] **14 — Protected/item/advanced formats (coverage E–H).** Choose one family
