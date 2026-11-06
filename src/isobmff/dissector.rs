@@ -149,6 +149,9 @@ const MAX_HEADER_SIZE: u64 = 32;
 /// Leaf payloads above this size, typically media data, are not read
 const MAX_LEAF_PAYLOAD: u64 = 1024 * 1024;
 
+/// Number of top-level boxes inspected during format detection
+const DETECTION_BOX_LIMIT: usize = 4;
+
 impl IsobmffDissector
 {
     /// Walks the boxes between `start_offset` and `end_offset` of `file`
@@ -483,32 +486,34 @@ impl MediaDissector for IsobmffDissector
         Ok(DissectedFormat::Isobmff(boxes))
     }
 
-    fn can_handle(&self, header: &[u8]) -> bool
+    fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
     {
-        // Need at least 12 bytes to check for ftyp box
-        if header.len() < 12
+        let file_len = source_len(source)?;
+        let mut offset = 0;
+
+        // A valid structure-defining box must appear within the first few boxes; only boxes that legitimately
+        // precede one may be skipped, so arbitrary data with plausible sizes is not mistaken for ISOBMFF
+        for _ in 0..DETECTION_BOX_LIMIT
         {
-            return false;
+            let available = file_len.saturating_sub(offset);
+            let header_bytes = Self::read_bytes(source, offset, available.min(MAX_HEADER_SIZE))?;
+            let Ok(header) = Self::parse_box_header(&header_bytes, available)
+            else
+            {
+                return Ok(false);
+            };
+
+            if matches!(header.box_type.as_bytes(), b"ftyp" | b"styp" | b"moov" | b"moof" | b"sidx")
+            {
+                return Ok(true);
+            }
+            else if matches!(header.box_type.as_bytes(), b"free" | b"skip" | b"wide" | b"mdat" | b"uuid") == false
+            {
+                return Ok(false);
+            }
+            offset += header.size;
         }
-
-        // Check for 'ftyp' box at start of file
-        let box_type = String::from_utf8_lossy(&header[4..8]);
-
-        if box_type == "ftyp"
-        {
-            // Additional validation: check major brand
-            let major_brand = String::from_utf8_lossy(&header[8..12]);
-
-            // Common ISOBMFF brands
-            let valid_brands = [
-                "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "mp71", "M4A ", "M4V ", "M4P ", "M4B ", "qt  ", "mqt ", "3gp4", "3gp5", "3gp6",
-                "3gp7", "3gp8", "3gp9", "3g2a", "3g2b", "3g2c", "mmp4", "avc1", "iso5", "MSNV", "dash", "msdh", "msix"
-            ];
-
-            return valid_brands.iter().any(|&b| major_brand == b);
-        }
-
-        false
+        Ok(false)
     }
 }
 

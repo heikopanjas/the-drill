@@ -157,3 +157,45 @@ fn test_missing_file_exits_one_with_path()
     assert!(run.stderr.contains(&format!("Failed to open {}", path.display())), "{}", run.stderr);
     assert!(run.stdout.is_empty());
 }
+
+#[test]
+fn test_ten_byte_tag_and_short_files_are_not_errors()
+{
+    let run = dissect("tenbytes.mp3", &fixtures::id3_tag(4, 0, &[]), &[]);
+    assert_eq!(run.status, Some(0), "{}", run.stderr);
+    assert!(run.stdout.contains("Detected format: ID3v2.4"));
+
+    let run = dissect("short.bin", b"short", &[]);
+    assert_eq!(run.status, Some(0), "{}", run.stderr);
+    assert!(run.stdout.contains("Detected format: Unknown"));
+}
+
+#[test]
+fn test_mpeg_audio_without_tag_is_reported_as_such()
+{
+    let run = dissect("frames.mp3", &[0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0], &[]);
+    assert_eq!(run.status, Some(0));
+    assert!(run.stdout.contains("Detected format: MPEG audio"));
+    assert!(run.stdout.contains("without an ID3v2 tag"));
+}
+
+#[test]
+fn test_format_override_replaces_detection()
+{
+    // Without the override the leading unknown box hides the movie from detection
+    let bytes = [fixtures::isobmff_box(b"junk", &[]), fixtures::isobmff_box(b"moov", &[])].concat();
+    assert!(dissect("junk.mp4", &bytes, &[]).stdout.contains("Detected format: Unknown"));
+
+    let run = dissect("junk-forced.mp4", &bytes, &["--format", "isobmff", "--data"]);
+    assert_eq!(run.status, Some(0), "{}", run.stderr);
+    assert!(run.stdout.contains("Detected format: ISOBMFF"));
+    assert!(run.stdout.contains("'moov'"));
+}
+
+#[test]
+fn test_format_override_that_does_not_match_fails()
+{
+    let run = dissect("forced-id3.mp4", &fixtures::sample_isobmff_file(), &["--format", "id3v2.4"]);
+    assert_eq!(run.status, Some(1));
+    assert!(run.stderr.contains("does not start with an ID3v2 tag"), "{}", run.stderr);
+}

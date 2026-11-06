@@ -17,23 +17,13 @@ use crate::{
 /// Hexdump byte limit for attached pictures, which are usually large binary images
 const PICTURE_DUMP_LIMIT: usize = 128;
 
-/// Writes the sections of `tag` selected by `options`, or notes that the source has no tag
+/// Writes the sections of `tag` selected by `options`
 ///
 /// # Errors
 ///
 /// Returns an error if writing fails
-pub fn render_tag(tag: Option<&Id3v2Tag>, options: &DissectOptions, out: &mut dyn Write) -> Result<()>
+pub fn render_tag(tag: &Id3v2Tag, options: &DissectOptions, out: &mut dyn Write) -> Result<()>
 {
-    let Some(tag) = tag
-    else
-    {
-        if options.show_header == true
-        {
-            writeln!(out, "No ID3v2 header found")?;
-        }
-        return Ok(());
-    };
-
     if options.show_header == true
     {
         render_header(tag, out)?;

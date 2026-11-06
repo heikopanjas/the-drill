@@ -31,16 +31,16 @@ pub fn dissect_file(path: &Path, options: &DissectOptions, out: &mut dyn Write) 
     Ok(dissection.report)
 }
 
-/// Detects the format of `source` and dissects it without producing output
+/// Detects the format of `source`, unless `options` overrides it, and dissects it without producing output
 ///
-/// `options` lets dissectors skip reading data that will not be rendered.
+/// `options` also lets dissectors skip reading data that will not be rendered.
 ///
 /// # Errors
 ///
-/// Returns an error if reading fails or the source is too short for format detection
+/// Returns an error if reading the source fails, or if the source does not hold an overridden format
 pub fn dissect_source(source: &mut dyn ReadSeek, options: &DissectOptions) -> Result<Dissection>
 {
-    let dissector = DissectorBuilder::new().build_for_file(source)?;
+    let dissector = DissectorBuilder::new().build_for_file(source, options.format)?;
     let mut session = DissectSession::default();
     let format = dissector.dissect(source, options, &mut session)?;
 

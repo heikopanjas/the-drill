@@ -85,7 +85,8 @@ See skill: `git-workflow`
   - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
   - `src/limits.rs` - Dissection resource limits and the per-dissection budget
   - `src/media_dissector.rs` - Common trait for all dissectors, the `ReadSeek` source trait and `source_len`
-  - `src/dissector_builder.rs` - Builder pattern for automatic dissector selection
+  - `src/dissector_builder.rs` - Dissector selection: `--format` override or detection through each dissector's `can_handle`
+  - `src/mpeg_audio_dissector.rs` - Recognizes MPEG audio without an ID3v2 tag (frames are not dissected)
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
   - `src/cli.rs` - CLI argument structures and commands
   - `src/hexdump.rs` - Hexdump formatting utility for displaying raw data
@@ -154,7 +155,7 @@ See skill: `git-workflow`
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
 - **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 22 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
-- **File Format Detection**: Automatic detection based on file headers (ID3 tags, MPEG sync patterns, ISOBMFF ftyp boxes)
+- **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
 - **Toolchain**: `rust-toolchain.toml` pins a dated nightly (`nightly-2026-10-31`) because `.rustfmt.toml` uses unstable options; both workflows install it with `rustup toolchain install`. Bump the pin deliberately and fix new lints in the same change

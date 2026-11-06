@@ -26,6 +26,18 @@ pub fn source_len(source: &mut dyn ReadSeek) -> Result<u64>
     Ok(len)
 }
 
+/// Reads up to `len` bytes from the current position of `source`, fewer if it ends earlier
+///
+/// # Errors
+///
+/// Returns an error if reading fails for a reason other than reaching the end of the source
+pub fn read_up_to(source: &mut dyn ReadSeek, len: usize) -> Result<Vec<u8>>
+{
+    let mut bytes = Vec::with_capacity(len);
+    (&mut *source).take(len as u64).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Common trait for all media file dissectors
 pub trait MediaDissector
 {
@@ -42,8 +54,14 @@ pub trait MediaDissector
     /// Returns an error if reading the source fails
     fn dissect(&self, source: &mut dyn ReadSeek, options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>;
 
-    /// Check if this dissector can handle the given file header
-    fn can_handle(&self, header: &[u8]) -> bool;
+    /// Checks whether `source`, positioned at its start, holds this dissector's format
+    ///
+    /// A source too short for the format is not an error; it is simply not this format.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the source fails
+    fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>;
 
     /// Get a descriptive name for this dissector
     fn name(&self) -> &'static str;
@@ -55,6 +73,15 @@ mod tests
     use std::io::Cursor;
 
     use super::*;
+
+    #[test]
+    fn test_read_up_to_stops_at_end_of_source()
+    {
+        let mut source = Cursor::new(vec![1u8, 2, 3]);
+        assert_eq!(read_up_to(&mut source, 2).unwrap(), [1, 2]);
+        assert_eq!(read_up_to(&mut source, 10).unwrap(), [3]);
+        assert!(read_up_to(&mut source, 10).unwrap().is_empty());
+    }
 
     #[test]
     fn test_source_len_preserves_position()

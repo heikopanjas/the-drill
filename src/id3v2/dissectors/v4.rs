@@ -1,10 +1,12 @@
+use anyhow::anyhow;
+
 use crate::{
     Result,
     cli::DissectOptions,
     diagnostic::DissectSession,
     dissection::DissectedFormat,
-    id3v2::{tools::detect_id3v2_version, walker::dissect_tag},
-    media_dissector::{MediaDissector, ReadSeek}
+    id3v2::{tag::TAG_HEADER_SIZE, tools::detect_id3v2_version, walker::dissect_tag},
+    media_dissector::{MediaDissector, ReadSeek, read_up_to}
 };
 
 /// ID3v2.4 dissector for MP3 files
@@ -19,13 +21,13 @@ impl MediaDissector for Id3v24Dissector
 
     fn dissect(&self, source: &mut dyn ReadSeek, options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>
     {
-        Ok(DissectedFormat::Id3v2(dissect_tag(source, options, session)?))
+        let tag = dissect_tag(source, options, session)?.ok_or_else(|| anyhow!("The source does not start with an ID3v2 tag"))?;
+        Ok(DissectedFormat::Id3v2(tag))
     }
 
-    fn can_handle(&self, header: &[u8]) -> bool
+    fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
     {
-        // Check for ID3v2.4 specifically; MPEG audio without a tag is handled by the ID3v2.3 dissector
-        detect_id3v2_version(header).is_some_and(|(major, _minor)| major == 4)
+        Ok(detect_id3v2_version(&read_up_to(source, TAG_HEADER_SIZE)?).is_some_and(|(major, _minor)| major == 4))
     }
 
     fn name(&self) -> &'static str

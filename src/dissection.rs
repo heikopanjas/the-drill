@@ -14,8 +14,10 @@ use crate::{
 #[derive(Debug)]
 pub enum DissectedFormat
 {
-    /// ID3v2 tag; absent for MPEG audio without a tag
-    Id3v2(Option<Id3v2Tag>),
+    /// ID3v2 tag
+    Id3v2(Id3v2Tag),
+    /// MPEG audio without an ID3v2 tag; the audio frames are not dissected
+    MpegAudio,
     /// Top-level ISOBMFF boxes with their descendants
     Isobmff(Vec<IsobmffBox>),
     /// Unrecognized format
@@ -48,7 +50,12 @@ impl Dissection
         writeln!(out, "Detected format: {} ({})", self.media_type, self.dissector_name)?;
         match &self.format
         {
-            | DissectedFormat::Id3v2(tag) => render_tag(tag.as_ref(), options, out),
+            | DissectedFormat::Id3v2(tag) => render_tag(tag, options, out),
+            | DissectedFormat::MpegAudio =>
+            {
+                writeln!(out, "MPEG audio frame sync at offset 0 without an ID3v2 tag; audio frames are not dissected")?;
+                Ok(())
+            }
             | DissectedFormat::Isobmff(boxes) => render_boxes(boxes, options, out),
             | DissectedFormat::Unknown =>
             {

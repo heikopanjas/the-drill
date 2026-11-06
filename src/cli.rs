@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(name = "the-drill")]
@@ -44,13 +44,33 @@ pub struct DissectArgs
 
     /// Show hexdump of frame/box data
     #[arg(long, short)]
-    pub dump: bool
+    pub dump: bool,
+
+    /// Dissect as this format instead of detecting it
+    #[arg(long, value_enum)]
+    pub format: Option<FormatOverride>
 }
 
-/// Options for controlling dissect output
+/// Format that `--format` selects instead of automatic detection
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatOverride
+{
+    /// ID3v2.3 tag
+    #[value(name = "id3v2.3")]
+    Id3v23,
+    /// ID3v2.4 tag
+    #[value(name = "id3v2.4")]
+    Id3v24,
+    /// ISO Base Media File Format (MP4, MOV, M4A, ...)
+    Isobmff
+}
+
+/// Options for controlling dissection and its output
 #[derive(Debug, Clone, PartialEq)]
 pub struct DissectOptions
 {
+    /// Format to dissect as, instead of automatic detection
+    pub format:       Option<FormatOverride>,
     /// Show file header information
     pub show_header:  bool,
     /// Show data structures (ID3v2 frames, ISOBMFF boxes)
@@ -64,7 +84,7 @@ pub struct DissectOptions
 impl DissectOptions
 {
     /// Options enabling every output section
-    pub const ALL: Self = Self { show_header: true, show_data: true, show_verbose: true, show_dump: true };
+    pub const ALL: Self = Self { format: None, show_header: true, show_data: true, show_verbose: true, show_dump: true };
 }
 
 impl From<&DissectArgs> for DissectOptions
@@ -75,6 +95,7 @@ impl From<&DissectArgs> for DissectOptions
         let show_everything = args.all == true || (args.header == false && args.data == false);
 
         DissectOptions {
+            format:       args.format,
             show_header:  show_everything || args.header,
             show_data:    show_everything || args.data,
             show_verbose: args.verbose,
@@ -110,6 +131,6 @@ mod tests
     fn test_verbose_and_dump_pass_through()
     {
         let options = DissectOptions::from(&DissectArgs { header: true, verbose: true, dump: true, ..DissectArgs::default() });
-        assert_eq!(options, DissectOptions { show_header: true, show_data: false, show_verbose: true, show_dump: true });
+        assert_eq!(options, DissectOptions { format: None, show_header: true, show_data: false, show_verbose: true, show_dump: true });
     }
 }

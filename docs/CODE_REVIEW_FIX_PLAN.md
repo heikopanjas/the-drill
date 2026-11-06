@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: step 05 done (v3.2.0); remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0) and 06 (v3.3.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -674,7 +674,20 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   representation; bounded dref/ipro prefixes; parent/dialect context for meta and
   metadata entries. Acceptance: header sizes, count validation and child offsets
   are correct for both normal/extended forms. Depends on 03/04.
-- [ ] **06 — Detection (F10).** Implement bounded structural probing, short-file
+- [x] **06 — Detection (F10).** Done in 3.3.0: `can_handle` receives the
+  source instead of a fixed 12-byte header, and short sources are "not this
+  format" rather than errors. ID3v2 needs only its 10-byte header. ISOBMFF is
+  detected structurally by walking up to 4 top-level headers with the
+  validated header parser: `ftyp`, `styp`, `moov`, `moof` or `sidx` after only
+  `free`/`skip`/`wide`/`mdat`/`uuid`, so any brand, leading `free`,
+  extended-size `ftyp`, fragment segments and old MOV layouts are found; the
+  brand allowlist is gone (the brand stays visible in the `ftyp` output, so no
+  separate notice was added). MPEG frame sync without a tag is its own "MPEG
+  audio" result instead of ID3v2.3. `--format id3v2.3|id3v2.4|isobmff`
+  overrides detection and fails with exit 1 if the source does not match.
+  Fuzzing `dissect_any` for 3 minutes (2.7M runs, seeded with the new
+  layouts) found no failures. Original step text follows.
+  **06 — Detection (F10).** Implement bounded structural probing, short-file
   handling and brand-independent recognition; decide explicit override behavior.
   Acceptance: ten-byte ID3v2 and supported ISOBMFF layouts select the right
   dissector without classifying arbitrary bytes as a known format. Depends on 05.

@@ -20,13 +20,13 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Typed decoders for 22 box types**: ftyp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, stsc, stsz, stco, co64, elst, chap, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
 - **Context-aware containers**: `meta` is read in both the ISO (FullBox) and QuickTime layouts; children of `ilst` are metadata items whatever their type code, while the same codes elsewhere (such as `©nam` user data in `udta`) are leaf boxes; `dref` and `ipro` entry counts are checked against their children
 - **Exact box types**: binary type codes are shown escaped (`\x00\x00\x00\x01`), and `uuid` boxes show their 16-byte user type
-- **Format detection** when the file starts with an `ftyp` box whose major brand is one of 30 known brands
+- **Structural format detection**: the first top-level boxes are walked, and the file is ISOBMFF when an `ftyp`, `styp`, `moov`, `moof` or `sidx` box appears after at most `free`, `skip`, `wide`, `mdat` or `uuid` boxes, whatever the brand. This covers files with a leading `free` box, any brand (such as `avif`), fragment segments and older MOV files without `ftyp`
 - **Color-coded hierarchical display** (containers in cyan, special boxes in yellow)
 - **Bounded memory use**: payloads above 1 MiB (such as `mdat`) are not read, and retained payload is limited to 256 MiB per file
 
 ### Advanced Features
 
-- **Automatic format detection** based on file headers
+- **Automatic format detection**: ID3v2.3/2.4 tags from their 10-byte header, ISOBMFF structurally, and MPEG audio without a tag from its frame sync; files too short for any format are reported as Unknown. `--format` overrides detection
 - **Modular architecture** with pluggable dissector system
 - **Colored diagnostic output** for enhanced readability
 - **Granular output control** with `--header`, `--data`, `--verbose`, `--dump`, and `--all` options
@@ -41,7 +41,7 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 [docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). The most important ones today:
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
-- Detection requires `ftyp` as the first box with a listed brand: files starting with `free`, other brands such as `avif`, and fragmented segments are reported as Unknown; files shorter than 12 bytes, including a minimal 10-byte ID3v2 tag, fail detection with an error
+- ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
 - `stts`, `stsc`, `stco`, `co64` and `elst` show only their entry counts; sample entries, fragments, encryption and item metadata are shown as opaque data
 - Only the first iTunes `data` value of an item is decoded, and numeric item keys are not resolved through a `keys` box
 - ID3v2 frame-level flags (unsynchronisation, compression, encryption, grouping, data length indicator) are not applied, and an unknown frame ID ends embedded frame parsing
@@ -125,6 +125,7 @@ Options:
   --all             Show both header and content (default if no options specified)
   -v, --verbose     Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stco)
   -d, --dump        Display hexdump of frame/box data for low-level analysis
+  --format <FORMAT> Dissect as this format instead of detecting it [possible values: id3v2.3, id3v2.4, isobmff]
   -h, --help        Print help
   -V, --version     Print version
 ```
@@ -147,7 +148,7 @@ line each, with the path and offset of the affected box or frame:
 | Exit status | Meaning |
 | --- | --- |
 | 0 | Dissection completed; no malformed structures (unsupported content and limits only warn) |
-| 1 | The file could not be dissected: it cannot be opened or read, or it is too short for format detection |
+| 1 | The file could not be dissected: it cannot be opened or read, or it does not hold the format given with `--format` |
 | 2 | Dissection completed, but at least one known structure is malformed |
 
 Diagnostics are reported regardless of the output selection: a malformed box hidden by `--header` or
@@ -323,7 +324,7 @@ Recognized boxes are named and walked; see [Current limitations](#current-limita
 ### Architecture
 
 - **Modular Design** - Pluggable dissector system with trait-based architecture
-- **Format Detection** - Automatic dissector selection based on file headers
+- **Format Detection** - Automatic dissector selection from tag headers and box structure, with a `--format` override
 - **Bounded Memory** - Media payloads above 1 MiB are skipped, and a per-file budget limits nesting depth, box count and retained bytes
 - **Robustness Tested** - Property-based tests and fuzzing check that malformed input never panics
 - **Hierarchical Module Structure** - Separate `id3v2/` and `isobmff/` module trees with frame/box type modules

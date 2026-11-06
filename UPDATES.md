@@ -4,6 +4,16 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.3.0, structural format detection, 18:40 CET)
+
+- fixed f10: isobmff is detected by walking the first top-level boxes instead of requiring `ftyp` first with a listed brand; leading free boxes, any brand such as avif, extended-size ftyp, fragment segments and old mov files are now recognized
+- files shorter than a format's header are "unknown" instead of failing detection; a minimal 10-byte id3v2 tag is detected
+- mpeg audio without an id3v2 tag is reported as mpeg audio instead of id3v2.3
+- added `--format id3v2.3|id3v2.4|isobmff` to bypass detection
+- `can_handle` now receives the source, so each dissector reads only what it needs
+- rationale: valid files were rejected or mislabelled by a fixed 12-byte check and a brand allowlist
+- version bump: 3.2.0 to 3.3.0 (MINOR - new option and broader detection)
+
 ### 2026-11-06 (v3.2.0, box identity and container prefixes, 18:05 CET)
 
 - fixed f06: the dref prefix is decoded (it was unreachable before) and its entry count is checked against the entries present
