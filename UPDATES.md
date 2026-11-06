@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.6.0, metadata values and on-demand payloads, 20:40 CET)
+
+- fixed f15: every itunes `data` value of an item is decoded with its full 24-bit type code and locale; apple's fixed-width integer and float types are supported, unknown or implicit types are shown as binary instead of lossy text, and odd-length utf-16 is reported
+- fixed f16 (metadata part): `keys` boxes are decoded and `mdta` items addressed by index are resolved to their key names; unknown indexes are malformed
+- fixed f14: leaf payloads are read only when a decoder needs them (up to 64 mib) or for `--dump`, which keeps at most 4 kib per box (128 bytes for images) and says when it is cut; the blanket 1 mib cutoff is gone, so large tables and artwork are decoded, and `mdat` is never read except for a dump
+- values now appear under their `data` box instead of on the item line
+- rationale: metadata lost repeated, localized and typed values, and memory scaled with every small payload in the file
+- version bump: 3.5.0 to 3.6.0 (MINOR - new decoded values and output layout)
+
 ### 2026-11-06 (v3.5.0, sample and edit table decoding, 19:55 CET)
 
 - fixed f11: stts, stsc, stsz, stco, co64 and elst decode every record instead of only the entry count; a declared count that does not fit the payload is malformed instead of silently accepted

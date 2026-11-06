@@ -25,7 +25,8 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Exact box types**: binary type codes are shown escaped (`\x00\x00\x00\x01`), and `uuid` boxes show their 16-byte user type
 - **Structural format detection**: the first top-level boxes are walked, and the file is ISOBMFF when an `ftyp`, `styp`, `moov`, `moof` or `sidx` box appears after at most `free`, `skip`, `wide`, `mdat` or `uuid` boxes, whatever the brand. This covers files with a leading `free` box, any brand (such as `avif`), fragment segments and older MOV files without `ftyp`
 - **Color-coded hierarchical display** (containers in cyan, special boxes in yellow)
-- **Bounded memory use**: payloads above 1 MiB (such as `mdat`) are not read, and retained payload is limited to 256 MiB per file
+- **On-demand payload reads**: a payload is read only when a decoder needs it (up to 64 MiB per box) or a hexdump was requested; `mdat` and other undecoded boxes are never read otherwise. Decoded payloads are not kept, and `--dump` keeps at most 4 KiB per box (128 bytes for images) with a note when it is cut
+- **iTunes metadata**: every `data` value of an item is decoded with its full type code and locale, including Apple's fixed-width integer and float types; unknown types are shown as binary, and items of `mdta` metadata are resolved to their names through the `keys` box
 
 ### Advanced Features
 
@@ -45,8 +46,7 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
-- Sample tables larger than 1 MiB are not read, so very long tracks show those tables without decoded records; sample entries, fragments, encryption and item metadata are shown as opaque data
-- Only the first iTunes `data` value of an item is decoded, and numeric item keys are not resolved through a `keys` box
+- Sample entries, fragments, encryption and item metadata are shown as opaque data
 - ID3v2 frame-level flags (unsynchronisation, compression, encryption, grouping, data length indicator) are not applied, and an unknown frame ID ends embedded frame parsing
 
 ## Installation
@@ -328,7 +328,7 @@ Recognized boxes are named and walked; see [Current limitations](#current-limita
 
 - **Modular Design** - Pluggable dissector system with trait-based architecture
 - **Format Detection** - Automatic dissector selection from tag headers and box structure, with a `--format` override
-- **Bounded Memory** - Media payloads above 1 MiB are skipped, and a per-file budget limits nesting depth, box count and retained bytes
+- **Bounded Memory** - Payloads are read only when decoded or dumped, and a per-file budget limits nesting depth, box count, decoded payload size and retained dump bytes
 - **Robustness Tested** - Property-based tests and fuzzing check that malformed input never panics
 - **Hierarchical Module Structure** - Separate `id3v2/` and `isobmff/` module trees with frame/box type modules
 - **"One Struct Per File"** - Clean separation of concerns following Rust best practices

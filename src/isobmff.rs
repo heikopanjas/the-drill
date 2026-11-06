@@ -25,6 +25,7 @@ pub mod boxes
     pub mod file_type;
     pub mod handler;
     pub mod item_protection;
+    pub mod keys;
     pub mod media_header;
     pub mod media_info_header;
     pub mod meta;

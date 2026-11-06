@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0) and 08 (v3.5.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0) and 09 (v3.6.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -729,7 +729,22 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   records, then ctts/stss/stz2; introduce a separate track-consistency pass.
   Acceptance: v0/v1, constant/variable size, record totals, signed edits and chunk
   bounds are covered. Depends on 07; split by box into small changes.
-- [ ] **09 — Metadata fidelity and lazy payloads (F14–F16).** Preserve all values,
+- [x] **09 — Metadata fidelity and lazy payloads (F14–F16).** Done in 3.6.0:
+  every `data` box inside an `ilst` item decodes into its own `ItunesValue`
+  with the full 24-bit type code, type set and locale; Apple's fixed-width
+  integer and float types are decoded, unknown and implicit types are shown
+  as binary, track/disk pairs share one decoder, and odd-length UTF-16 or
+  invalid UTF-8 is malformed. The separate `itunes_content` field is gone.
+  `keys` boxes are decoded and indexed `ilst` items are resolved after the
+  `meta` box is walked; a missing index is malformed. A `Walker` reads leaf
+  payloads only when a decoder needs them (up to `max_decoded_payload`,
+  64 MiB, reported as a limit beyond that) or for `--dump`, which keeps at
+  most 4 KiB per box (128 bytes for images) with a "shown" note; the blanket
+  1 MiB cutoff is gone, decoded payloads are dropped, and only dump prefixes
+  count against the retained-byte budget. Instead of storing byte ranges and
+  reading during rendering, the dump policy is applied during dissection,
+  which needs no source access while rendering. Original step text follows.
+  **09 — Metadata fidelity and lazy payloads (F14–F16).** Preserve all values,
   type/locale/raw bytes, implement keys/indexed ilst, and bounded artwork previews.
   Acceptance: multi-value/localized/custom metadata and >1 MiB artwork remain
   informative with explicit omission notices. Depends on 05/07.

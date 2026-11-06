@@ -18,7 +18,9 @@ pub struct DissectLimits
     /// Maximum number of retained boxes or embedded frames
     pub max_nodes:                usize,
     /// Maximum number of retained payload bytes
-    pub max_retained_bytes:       u64
+    pub max_retained_bytes:       u64,
+    /// Largest payload a decoder reads; larger boxes are reported instead of decoded
+    pub max_decoded_payload:      u64
 }
 
 impl Default for DissectLimits
@@ -31,7 +33,8 @@ impl Default for DissectLimits
             max_box_depth:            32,
             max_embedded_frame_depth: 4,
             max_nodes:                1_000_000,
-            max_retained_bytes:       256 * 1024 * 1024
+            max_retained_bytes:       256 * 1024 * 1024,
+            max_decoded_payload:      64 * 1024 * 1024
         }
     }
 }

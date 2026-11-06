@@ -119,7 +119,7 @@ See skill: `git-workflow`
   - `src/isobmff/fields.rs` - Shared field decoders: `FullBoxHeader` with supported versions, versioned widths, `Duration`, `Matrix`, language codes, null-terminated and UTF-8 strings, padding checks
   - `src/isobmff/content.rs` - Content enum and re-exports for all box types
   - `src/isobmff/dissector.rs` - ISO Base Media File Format (MP4, MOV, M4A, etc.) box dissection
-  - `src/isobmff/itunes_metadata.rs` - iTunes metadata box content parsing and data types
+  - `src/isobmff/itunes_metadata.rs` - `ItunesValue`: one decoded `data` box value with its full type code and locale
   - `src/isobmff/boxes/file_type.rs` - FileTypeBox (ftyp)
   - `src/isobmff/boxes/movie_header.rs` - MovieHeaderBox (mvhd)
   - `src/isobmff/boxes/track_header.rs` - TrackHeaderBox (tkhd)
@@ -140,6 +140,7 @@ See skill: `git-workflow`
   - `src/isobmff/track_check.rs` - Consistency pass over each `stbl` after the walk
   - `src/isobmff/boxes/chapter.rs` - ChapterBox (chap)
   - `src/isobmff/boxes/metadata_keys.rs` - MetadataMeanBox, MetadataNameBox (mean, name)
+  - `src/isobmff/boxes/keys.rs` - KeysBox (keys) and the `MetadataItemKey` that indexed `ilst` items resolve to
 
 - Use Cargo for dependency management and builds
 - Follow "one struct/trait per file" organization principle
@@ -157,6 +158,7 @@ See skill: `git-workflow`
 
 - **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing `dissect()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
 - **Dissection and Rendering Are Separate**: `dissect()` builds a format model and records problems in a `DissectSession`; it never prints. `Dissection::render()` writes the selected sections to any `Write`. New decoders must follow this split
+- **Payload Reading**: the ISOBMFF `Walker` reads a leaf payload only if `IsobmffDissector::leaf_decoder` returns a decoder for the box in its scope (and the payload is within `max_decoded_payload`), or if `--dump` needs a bounded prefix. Register new leaf decoders in `leaf_decoder`; never keep whole payloads in `IsobmffBox::data`, which holds only container prefixes and dump prefixes
 - **Decoder Contract**: ISOBMFF leaf decoders have the signature `parse(data, problems: &mut Vec<String>) -> Result<Self>`. Read fields with `ByteReader` and `FullBoxHeader::read(reader, type, supported_versions)`, which returns a `diagnostic::Unsupported` error for other versions. Return `Err` only when the box cannot be decoded at all (truncated layout); push defects that still allow decoding to `problems`, which the walker reports as `Malformed` next to the decoded content
 - **Diagnostics Contract**: Recoverable problems are diagnostics, not errors: `Malformed` for known structures that violate their specification (decoded content missing or partial), `Unsupported` for valid data kept raw, `LimitExceeded` for resource limits (reported once, at the first location). Only failures that prevent any dissection (I/O, detection) are `Err`. Never guess the next offset after an invalid size; stop the affected parent instead
 - **Exit Status**: 0 = no malformed structures, 1 = fatal error, 2 = dissection completed with malformed structures. Diagnostics go to standard error after the dissection output

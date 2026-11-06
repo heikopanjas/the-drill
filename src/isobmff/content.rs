@@ -9,6 +9,7 @@ pub use crate::isobmff::boxes::{
     file_type::FileTypeBox,
     handler::HandlerBox,
     item_protection::ItemProtectionBox,
+    keys::{KeysBox, MetadataItemKey},
     media_header::MediaHeaderBox,
     media_info_header::{NullMediaHeaderBox, SoundMediaHeaderBox, VideoMediaHeaderBox},
     meta::MetaBox,
@@ -21,6 +22,7 @@ pub use crate::isobmff::boxes::{
     time_to_sample::{CompositionOffsetBox, TimeToSampleBox},
     track_header::TrackHeaderBox
 };
+pub use crate::isobmff::itunes_metadata::ItunesValue;
 
 /// Parsed ISOBMFF box content for various box types
 #[derive(Debug, Clone)]
@@ -37,6 +39,9 @@ pub enum IsobmffContent
     DataReference(DataReferenceBox),
     ItemProtection(ItemProtectionBox),
     Meta(MetaBox),
+    Keys(KeysBox),
+    MetadataItemKey(MetadataItemKey),
+    ItunesValue(ItunesValue),
     SampleDescription(SampleDescriptionBox),
     TimeToSample(TimeToSampleBox),
     CompositionOffset(CompositionOffsetBox),
@@ -69,6 +74,9 @@ impl fmt::Display for IsobmffContent
             | IsobmffContent::DataReference(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::ItemProtection(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::Meta(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::Keys(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::MetadataItemKey(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::ItunesValue(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::SampleDescription(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::TimeToSample(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::CompositionOffset(box_data) => write!(f, "{}", box_data),

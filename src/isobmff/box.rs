@@ -1,21 +1,21 @@
-use crate::isobmff::{content::IsobmffContent, fourcc::FourCc, itunes_metadata::ItunesMetadata};
+use crate::isobmff::{content::IsobmffContent, fourcc::FourCc};
 
 /// Represents an ISOBMFF box (also called "atom")
 #[derive(Debug, Clone)]
 pub struct IsobmffBox
 {
-    pub offset:         u64,
-    pub box_type:       FourCc,
+    pub offset:       u64,
+    pub box_type:     FourCc,
     /// 16-byte extended type of `uuid` boxes, part of the header
-    pub user_type:      Option<[u8; 16]>,
-    pub size:           u64,
-    pub header_size:    u64,
-    pub is_container:   bool,
-    pub children:       Vec<IsobmffBox>,
-    /// Payload of leaf boxes, or the prefix before the first child of containers that have one
-    pub data:           Vec<u8>,
-    pub itunes_content: Option<ItunesMetadata>,
-    pub content:        Option<IsobmffContent>
+    pub user_type:    Option<[u8; 16]>,
+    pub size:         u64,
+    pub header_size:  u64,
+    pub is_container: bool,
+    pub children:     Vec<IsobmffBox>,
+    /// Prefix before the first child of containers that have one; for leaf boxes, a bounded payload prefix kept for
+    /// hexdumps
+    pub data:         Vec<u8>,
+    pub content:      Option<IsobmffContent>
 }
 
 impl IsobmffBox
@@ -23,18 +23,7 @@ impl IsobmffBox
     /// Create a new leaf ISOBMFF box without payload
     pub fn new(offset: u64, box_type: FourCc, user_type: Option<[u8; 16]>, size: u64, header_size: u64) -> Self
     {
-        Self {
-            offset,
-            box_type,
-            user_type,
-            size,
-            header_size,
-            is_container: false,
-            children: Vec::new(),
-            data: Vec::new(),
-            itunes_content: None,
-            content: None
-        }
+        Self { offset, box_type, user_type, size, header_size, is_container: false, children: Vec::new(), data: Vec::new(), content: None }
     }
 
     /// Get human-readable description of box type

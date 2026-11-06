@@ -1,40 +1,71 @@
+//! iTunes metadata item values, stored in `data` boxes inside the items of `ilst`
+
 use std::fmt;
 
 use anyhow::anyhow;
 
-use crate::{Result, isobmff::fourcc::FourCc};
+use crate::{
+    Result,
+    byte_reader::ByteReader,
+    isobmff::{fields::decode_utf8, fourcc::FourCc},
+    require
+};
 
-/// iTunes metadata data type
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Type of an iTunes metadata value, from the 24-bit well-known type code of a `data` box
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItunesDataType
 {
-    Implicit,    // 0x00
-    Utf8,        // 0x01
-    Utf16Be,     // 0x02
-    Jpeg,        // 0x0D
-    Png,         // 0x0E
-    SignedInt,   // 0x15
-    UnsignedInt, // 0x16
-    Binary(u8)   // Other values
+    /// Type 0: the layout depends on the item, such as the track and disk number pairs
+    Implicit,
+    Utf8,
+    Utf16,
+    Utf8Sort,
+    Utf16Sort,
+    Jpeg,
+    Png,
+    Bmp,
+    /// Big-endian signed integer of 1 to 4 or 8 bytes
+    SignedInt,
+    /// Big-endian unsigned integer of 1 to 4 or 8 bytes
+    UnsignedInt,
+    Float32,
+    Float64,
+    /// Big-endian signed integer of exactly the given number of bytes
+    FixedSigned(u8),
+    /// Big-endian unsigned integer of exactly the given number of bytes
+    FixedUnsigned(u8),
+    /// A type that is not decoded; its value is shown as binary data
+    Other(u32)
 }
 
 impl ItunesDataType
 {
-    pub fn from_flags(flags: u32) -> Self
+    /// Returns the type for a well-known type code
+    pub fn from_code(code: u32) -> Self
     {
-        // Data type is in the last byte of flags
-        let type_byte = (flags & 0xFF) as u8;
-
-        match type_byte
+        match code
         {
-            | 0x00 => ItunesDataType::Implicit,
-            | 0x01 => ItunesDataType::Utf8,
-            | 0x02 => ItunesDataType::Utf16Be,
-            | 0x0D => ItunesDataType::Jpeg,
-            | 0x0E => ItunesDataType::Png,
-            | 0x15 => ItunesDataType::SignedInt,
-            | 0x16 => ItunesDataType::UnsignedInt,
-            | other => ItunesDataType::Binary(other)
+            | 0 => ItunesDataType::Implicit,
+            | 1 => ItunesDataType::Utf8,
+            | 2 => ItunesDataType::Utf16,
+            | 4 => ItunesDataType::Utf8Sort,
+            | 5 => ItunesDataType::Utf16Sort,
+            | 13 => ItunesDataType::Jpeg,
+            | 14 => ItunesDataType::Png,
+            | 27 => ItunesDataType::Bmp,
+            | 21 => ItunesDataType::SignedInt,
+            | 22 => ItunesDataType::UnsignedInt,
+            | 23 => ItunesDataType::Float32,
+            | 24 => ItunesDataType::Float64,
+            | 65 => ItunesDataType::FixedSigned(1),
+            | 66 => ItunesDataType::FixedSigned(2),
+            | 67 => ItunesDataType::FixedSigned(4),
+            | 74 => ItunesDataType::FixedSigned(8),
+            | 75 => ItunesDataType::FixedUnsigned(1),
+            | 76 => ItunesDataType::FixedUnsigned(2),
+            | 77 => ItunesDataType::FixedUnsigned(4),
+            | 78 => ItunesDataType::FixedUnsigned(8),
+            | other => ItunesDataType::Other(other)
         }
     }
 }
@@ -47,196 +78,274 @@ impl fmt::Display for ItunesDataType
         {
             | ItunesDataType::Implicit => write!(f, "Implicit"),
             | ItunesDataType::Utf8 => write!(f, "UTF-8"),
-            | ItunesDataType::Utf16Be => write!(f, "UTF-16 BE"),
+            | ItunesDataType::Utf16 => write!(f, "UTF-16 BE"),
+            | ItunesDataType::Utf8Sort => write!(f, "UTF-8 (sort)"),
+            | ItunesDataType::Utf16Sort => write!(f, "UTF-16 BE (sort)"),
             | ItunesDataType::Jpeg => write!(f, "JPEG Image"),
             | ItunesDataType::Png => write!(f, "PNG Image"),
+            | ItunesDataType::Bmp => write!(f, "BMP Image"),
             | ItunesDataType::SignedInt => write!(f, "Signed Integer"),
             | ItunesDataType::UnsignedInt => write!(f, "Unsigned Integer"),
-            | ItunesDataType::Binary(type_byte) => write!(f, "Binary (0x{:02X})", type_byte)
+            | ItunesDataType::Float32 => write!(f, "32-bit Float"),
+            | ItunesDataType::Float64 => write!(f, "64-bit Float"),
+            | ItunesDataType::FixedSigned(bytes) => write!(f, "{}-bit Signed Integer", u32::from(*bytes) * 8),
+            | ItunesDataType::FixedUnsigned(bytes) => write!(f, "{}-bit Unsigned Integer", u32::from(*bytes) * 8),
+            | ItunesDataType::Other(code) => write!(f, "Type {} (not decoded)", code)
         }
     }
 }
 
-/// iTunes metadata content
-#[derive(Debug, Clone)]
+/// Decoded iTunes metadata value
+#[derive(Debug, Clone, PartialEq)]
 pub enum ItunesContent
 {
     Text(String),
     Integer(i64),
     UnsignedInteger(u64),
+    Float(f64),
     Image
     {
-        format:    String,
+        format:    &'static str,
         data_size: usize
     },
-    Binary(Vec<u8>),
-    TrackNumber
+    Binary
     {
-        track:        u16,
-        total_tracks: u16
+        data_size: usize
     },
-    DiskNumber
+    /// Track or disk number with the total count, 0 when unknown
+    NumberPair
     {
-        disk:        u16,
-        total_disks: u16
+        label:  &'static str,
+        number: u16,
+        total:  u16
     }
 }
 
-/// Parsed iTunes metadata box
-#[derive(Debug, Clone)]
-pub struct ItunesMetadata
+/// One iTunes metadata value from a `data` box
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItunesValue
 {
+    /// Type set of the type indicator; 0 selects the well-known types
+    pub type_set:  u8,
     pub data_type: ItunesDataType,
+    /// Country and language of the value; 0 means the default locale
+    pub locale:    u32,
     pub content:   ItunesContent
 }
 
-impl ItunesMetadata
+impl ItunesValue
 {
-    /// Parse iTunes metadata from a 'data' box
-    pub fn parse(box_type: &FourCc, data: &[u8]) -> Result<Self>
+    /// Parse a `data` box of the metadata item of type `item_type`
+    ///
+    /// The type code keeps all 24 bits, so unknown codes are never mistaken for known ones. `trkn` and `disk` items hold
+    /// number pairs. Text with invalid encoding is recorded in `problems` and decoded lossily.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the 8-byte type and locale header is truncated, or a numeric value has an invalid width
+    pub fn parse(item_type: Option<&FourCc>, data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        // iTunes data box structure:
-        // - Version (1 byte)
-        // - Flags (3 bytes) - data type indicator
-        // - Reserved (4 bytes)
-        // - Data (remaining bytes)
+        let mut reader = ByteReader::new(data);
+        let type_set = reader.u8()?;
+        let code = reader.u24()?;
+        let locale = reader.u32()?;
+        let payload = reader.bytes(reader.remaining())?;
 
-        if data.len() < 8
+        let data_type = if type_set == 0
         {
-            return Err(anyhow!("iTunes data box too short"));
+            ItunesDataType::from_code(code)
         }
-
-        let _version = data[0];
-        let flags = u32::from_be_bytes([0, data[1], data[2], data[3]]);
-        // Skip reserved bytes at [4..8]
-
-        let data_type = ItunesDataType::from_flags(flags);
-        let payload = &data[8..];
-
-        let content = match data_type
+        else
         {
-            | ItunesDataType::Implicit =>
-            {
-                // Special handling for track and disk numbers with implicit type
-                if (*box_type == b"trkn" || *box_type == b"disk") && payload.len() >= 6
-                {
-                    let number = u16::from_be_bytes([payload[2], payload[3]]);
-                    let total = u16::from_be_bytes([payload[4], payload[5]]);
+            ItunesDataType::Other(code)
+        };
+        let pair_label = item_type.and_then(|item| match item.as_bytes()
+        {
+            | b"trkn" => Some("Track"),
+            | b"disk" => Some("Disk"),
+            | _ => None
+        });
 
-                    if *box_type == b"trkn"
-                    {
-                        return Ok(ItunesMetadata { data_type, content: ItunesContent::TrackNumber { track: number, total_tracks: total } });
-                    }
-                    else
-                    {
-                        return Ok(ItunesMetadata { data_type, content: ItunesContent::DiskNumber { disk: number, total_disks: total } });
-                    }
-                }
-                else
-                {
-                    // Fall back to text for other implicit types
-                    let text = String::from_utf8_lossy(payload).to_string();
-                    ItunesContent::Text(text)
-                }
-            }
-            | ItunesDataType::Utf8 =>
-            {
-                let text = String::from_utf8_lossy(payload).to_string();
-                ItunesContent::Text(text)
-            }
-            | ItunesDataType::Utf16Be =>
-            {
-                // Decode UTF-16 BE
-                let utf16_data: Vec<u16> = payload.as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
-                let text = String::from_utf16_lossy(&utf16_data);
-                ItunesContent::Text(text)
-            }
-            | ItunesDataType::SignedInt =>
-            {
-                let value = match payload.len()
-                {
-                    | 1 => i8::from_be_bytes([payload[0]]) as i64,
-                    | 2 => i16::from_be_bytes([payload[0], payload[1]]) as i64,
-                    | 4 => i32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as i64,
-                    | 8 => i64::from_be_bytes([payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6], payload[7]]),
-                    | _ => return Err(anyhow!("Invalid signed integer size: {} bytes", payload.len()))
-                };
-                ItunesContent::Integer(value)
-            }
-            | ItunesDataType::UnsignedInt =>
-            {
-                // Special handling for track and disk numbers
-                if (*box_type == b"trkn" || *box_type == b"disk") && payload.len() >= 6
-                {
-                    let number = u16::from_be_bytes([payload[2], payload[3]]);
-                    let total = u16::from_be_bytes([payload[4], payload[5]]);
-
-                    if *box_type == b"trkn"
-                    {
-                        return Ok(ItunesMetadata { data_type, content: ItunesContent::TrackNumber { track: number, total_tracks: total } });
-                    }
-                    else
-                    {
-                        return Ok(ItunesMetadata { data_type, content: ItunesContent::DiskNumber { disk: number, total_disks: total } });
-                    }
-                }
-
-                let value = match payload.len()
-                {
-                    | 1 => payload[0] as u64,
-                    | 2 => u16::from_be_bytes([payload[0], payload[1]]) as u64,
-                    | 4 => u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as u64,
-                    | 8 => u64::from_be_bytes([payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6], payload[7]]),
-                    | _ => return Err(anyhow!("Invalid unsigned integer size: {} bytes", payload.len()))
-                };
-                ItunesContent::UnsignedInteger(value)
-            }
-            | ItunesDataType::Jpeg => ItunesContent::Image { format: "JPEG".to_string(), data_size: payload.len() },
-            | ItunesDataType::Png => ItunesContent::Image { format: "PNG".to_string(), data_size: payload.len() },
-            | ItunesDataType::Binary(_) => ItunesContent::Binary(payload.to_vec())
+        let content = match (data_type, pair_label)
+        {
+            | (ItunesDataType::Implicit | ItunesDataType::SignedInt | ItunesDataType::UnsignedInt, Some(label)) => number_pair(label, payload)?,
+            | (ItunesDataType::Utf8 | ItunesDataType::Utf8Sort, _) => ItunesContent::Text(decode_utf8(payload, "value", problems)),
+            | (ItunesDataType::Utf16 | ItunesDataType::Utf16Sort, _) => ItunesContent::Text(decode_utf16(payload, problems)),
+            | (ItunesDataType::Jpeg, _) => ItunesContent::Image { format: "JPEG", data_size: payload.len() },
+            | (ItunesDataType::Png, _) => ItunesContent::Image { format: "PNG", data_size: payload.len() },
+            | (ItunesDataType::Bmp, _) => ItunesContent::Image { format: "BMP", data_size: payload.len() },
+            | (ItunesDataType::SignedInt, None) => ItunesContent::Integer(signed(payload, &[1, 2, 3, 4, 8])?),
+            | (ItunesDataType::UnsignedInt, None) => ItunesContent::UnsignedInteger(unsigned(payload, &[1, 2, 3, 4, 8])?),
+            | (ItunesDataType::FixedSigned(bytes), _) => ItunesContent::Integer(signed(payload, &[usize::from(bytes)])?),
+            | (ItunesDataType::FixedUnsigned(bytes), _) => ItunesContent::UnsignedInteger(unsigned(payload, &[usize::from(bytes)])?),
+            | (ItunesDataType::Float32, _) => ItunesContent::Float(f64::from(f32::from_be_bytes(fixed(payload)?))),
+            | (ItunesDataType::Float64, _) => ItunesContent::Float(f64::from_be_bytes(fixed(payload)?)),
+            | (ItunesDataType::Implicit | ItunesDataType::Other(_), _) => ItunesContent::Binary { data_size: payload.len() }
         };
 
-        Ok(ItunesMetadata { data_type, content })
+        Ok(ItunesValue { type_set, data_type, locale, content })
+    }
+
+    /// Returns true if the value is an image, whose bytes are binary picture data
+    pub fn is_image(&self) -> bool
+    {
+        matches!(self.content, ItunesContent::Image { .. })
     }
 }
 
-impl fmt::Display for ItunesMetadata
+/// Decodes a track or disk number pair: reserved 16 bits, number, total, and optionally 16 more reserved bits
+fn number_pair(label: &'static str, payload: &[u8]) -> Result<ItunesContent>
+{
+    require!(payload.len() >= 6, Err(anyhow!("{} number needs at least 6 bytes, found {}", label, payload.len())));
+    Ok(ItunesContent::NumberPair { label, number: u16::from_be_bytes([payload[2], payload[3]]), total: u16::from_be_bytes([payload[4], payload[5]]) })
+}
+
+/// Returns the payload as a fixed-size array
+fn fixed<const N: usize>(payload: &[u8]) -> Result<[u8; N]>
+{
+    payload.try_into().map_err(|_| anyhow!("value has {} bytes, expected {}", payload.len(), N))
+}
+
+/// Decodes a big-endian unsigned integer whose width must be one of `widths`
+fn unsigned(payload: &[u8], widths: &[usize]) -> Result<u64>
+{
+    require!(widths.contains(&payload.len()) == true, Err(anyhow!("integer value has {} bytes; expected {:?}", payload.len(), widths)));
+    Ok(payload.iter().fold(0u64, |value, &byte| (value << 8) | u64::from(byte)))
+}
+
+/// Decodes a big-endian two's complement integer whose width must be one of `widths`
+fn signed(payload: &[u8], widths: &[usize]) -> Result<i64>
+{
+    let raw = unsigned(payload, widths)?;
+    let unused_bits = 64 - payload.len() as u32 * 8;
+    // Move the value's sign bit to bit 63, then shift back arithmetically to extend it
+    Ok(((raw << unused_bits) as i64) >> unused_bits)
+}
+
+/// Decodes big-endian UTF-16 text, recording an odd length or invalid sequences in `problems`
+fn decode_utf16(payload: &[u8], problems: &mut Vec<String>) -> String
+{
+    let (pairs, remainder) = payload.as_chunks::<2>();
+    if remainder.is_empty() == false
+    {
+        problems.push(format!("UTF-16 value has an odd length of {} bytes", payload.len()));
+    }
+    let units: Vec<u16> = pairs.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
+    String::from_utf16(&units).unwrap_or_else(|_| {
+        problems.push("UTF-16 value contains invalid surrogates".to_string());
+        String::from_utf16_lossy(&units)
+    })
+}
+
+impl fmt::Display for ItunesValue
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        writeln!(f, "Data Type: {}", self.data_type)?;
+        if self.type_set == 0
+        {
+            writeln!(f, "Data Type: {}", self.data_type)?;
+        }
+        else
+        {
+            writeln!(f, "Data Type: {} (type set {})", self.data_type, self.type_set)?;
+        }
+        if self.locale != 0
+        {
+            writeln!(f, "Locale: 0x{:08X}", self.locale)?;
+        }
 
         match &self.content
         {
-            | ItunesContent::Text(text) => writeln!(f, "Value: \"{}\"", text)?,
-            | ItunesContent::Integer(value) => writeln!(f, "Value: {}", value)?,
-            | ItunesContent::UnsignedInteger(value) => writeln!(f, "Value: {}", value)?,
-            | ItunesContent::Image { format, data_size } => writeln!(f, "Value: {} image, {} bytes", format, data_size)?,
-            | ItunesContent::Binary(data) => writeln!(f, "Value: Binary data, {} bytes", data.len())?,
-            | ItunesContent::TrackNumber { track, total_tracks } =>
-            {
-                if *total_tracks > 0
-                {
-                    writeln!(f, "Value: Track {} of {}", track, total_tracks)?
-                }
-                else
-                {
-                    writeln!(f, "Value: Track {}", track)?
-                }
-            }
-            | ItunesContent::DiskNumber { disk, total_disks } =>
-            {
-                if *total_disks > 0
-                {
-                    writeln!(f, "Value: Disk {} of {}", disk, total_disks)?
-                }
-                else
-                {
-                    writeln!(f, "Value: Disk {}", disk)?
-                }
-            }
+            | ItunesContent::Text(text) => writeln!(f, "Value: \"{}\"", text),
+            | ItunesContent::Integer(value) => writeln!(f, "Value: {}", value),
+            | ItunesContent::UnsignedInteger(value) => writeln!(f, "Value: {}", value),
+            | ItunesContent::Float(value) => writeln!(f, "Value: {}", value),
+            | ItunesContent::Image { format, data_size } => writeln!(f, "Value: {} image, {} bytes", format, data_size),
+            | ItunesContent::Binary { data_size } => writeln!(f, "Value: Binary data, {} bytes", data_size),
+            | ItunesContent::NumberPair { label, number, total } if *total > 0 => writeln!(f, "Value: {} {} of {}", label, number, total),
+            | ItunesContent::NumberPair { label, number, .. } => writeln!(f, "Value: {} {}", label, number)
         }
+    }
+}
 
-        Ok(())
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// Builds a `data` payload with a well-known type code, locale and value
+    fn data(code: u32, locale: u32, value: &[u8]) -> Vec<u8>
+    {
+        [&code.to_be_bytes()[..], &locale.to_be_bytes(), value].concat()
+    }
+
+    /// Parses a value of an item of `item_type` and returns it with the recorded problems
+    fn parse(item_type: &[u8; 4], payload: &[u8]) -> (Result<ItunesValue>, Vec<String>)
+    {
+        let mut problems = Vec::new();
+        let value = ItunesValue::parse(Some(&FourCc(*item_type)), payload, &mut problems);
+        (value, problems)
+    }
+
+    #[test]
+    fn test_text_values_keep_locale()
+    {
+        let (value, problems) = parse(b"\xA9nam", &data(1, 0x0000_0409, b"Title"));
+        let value = value.unwrap();
+        assert_eq!((value.content, value.locale), (ItunesContent::Text("Title".to_string()), 0x409));
+        assert!(problems.is_empty());
+
+        let (value, _) = parse(b"\xA9nam", &data(2, 0, &[0, b'H', 0, b'i']));
+        assert_eq!(value.unwrap().content, ItunesContent::Text("Hi".to_string()));
+    }
+
+    #[test]
+    fn test_full_type_code_is_kept()
+    {
+        // 0x000101 used to alias UTF-8 through its low byte
+        let (value, _) = parse(b"\xA9nam", &data(0x101, 0, b"x"));
+        assert_eq!(value.unwrap().data_type, ItunesDataType::Other(0x101));
+    }
+
+    #[test]
+    fn test_number_pairs_for_track_and_disk()
+    {
+        let pair = [0, 0, 0, 3, 0, 12, 0, 0];
+        assert_eq!(parse(b"trkn", &data(0, 0, &pair)).0.unwrap().content, ItunesContent::NumberPair { label: "Track", number: 3, total: 12 });
+        assert_eq!(parse(b"disk", &data(0, 0, &pair[..6])).0.unwrap().content, ItunesContent::NumberPair { label: "Disk", number: 3, total: 12 });
+        assert!(parse(b"trkn", &data(0, 0, &pair[..5])).0.is_err());
+    }
+
+    #[test]
+    fn test_integer_widths_and_signs()
+    {
+        assert_eq!(parse(b"tmpo", &data(21, 0, &[0xFF, 0xFE])).0.unwrap().content, ItunesContent::Integer(-2));
+        assert_eq!(parse(b"tmpo", &data(21, 0, &[0xFF, 0xFF, 0xFE])).0.unwrap().content, ItunesContent::Integer(-2));
+        assert!(parse(b"cnID", &data(22, 0, &[1, 0, 0, 0, 0])).0.is_err());
+        assert_eq!(parse(b"cnID", &data(77, 0, &[0, 0, 1, 0])).0.unwrap().content, ItunesContent::UnsignedInteger(256));
+        assert!(parse(b"cnID", &data(77, 0, &[0, 1])).0.is_err());
+        assert_eq!(parse(b"rate", &data(23, 0, &1.5f32.to_be_bytes())).0.unwrap().content, ItunesContent::Float(1.5));
+    }
+
+    #[test]
+    fn test_implicit_and_unknown_types_are_binary()
+    {
+        assert_eq!(parse(b"\xA9nam", &data(0, 0, b"raw")).0.unwrap().content, ItunesContent::Binary { data_size: 3 });
+        assert_eq!(parse(b"\xA9nam", &data(99, 0, b"raw")).0.unwrap().content, ItunesContent::Binary { data_size: 3 });
+        let image = parse(b"covr", &data(13, 0, &[0xFF, 0xD8])).0.unwrap();
+        assert_eq!(image.content, ItunesContent::Image { format: "JPEG", data_size: 2 });
+        assert!(image.is_image());
+    }
+
+    #[test]
+    fn test_invalid_text_is_reported()
+    {
+        let (value, problems) = parse(b"\xA9nam", &data(2, 0, &[0, b'H', 0]));
+        assert_eq!(value.unwrap().content, ItunesContent::Text("H".to_string()));
+        assert_eq!(problems, ["UTF-16 value has an odd length of 3 bytes"]);
+
+        let (_, problems) = parse(b"\xA9nam", &data(1, 0, b"\xFF"));
+        assert_eq!(problems, ["value is not valid UTF-8"]);
+        assert!(ItunesValue::parse(None, &[0, 0, 0, 1, 0, 0, 0], &mut Vec::new()).is_err());
     }
 }
