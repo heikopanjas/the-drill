@@ -30,15 +30,15 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Granular output control** with `--header`, `--data`, `--verbose`, `--dump`, and `--all` options
 - **Hexdump display** for low-level binary inspection
 - **Technical box filtering** to focus on metadata (hides mdat, free, sample tables by default)
-- **Error reporting** that names the file, the failing box or frame with its offset, and the full cause chain
+- **Diagnostics on standard error** for malformed, unsupported and resource-limited structures, each with its box or frame path and offset; dissection continues past problems wherever the next structure can be located
+- **Scriptable exit status**: 0 when no known structure is malformed, 2 when the dissection completed but found malformed structures, 1 when the file could not be dissected at all
 
 ### Current limitations
 
 A November 2026 code review recorded the known gaps and the plan to close them in
 [docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). The most important ones today:
 
-- A known box or frame that fails to decode is shown without its decoded fields, without a warning, and the exit status stays 0
-- A structural ISOBMFF error, such as an invalid box size, stops the whole box tree instead of only the affected parent
+- A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - Detection requires `ftyp` as the first box with a listed brand: files starting with `free`, other brands such as `avif`, and fragmented segments are reported as Unknown; files shorter than 12 bytes, including a minimal 10-byte ID3v2 tag, fail detection with an error
 - `stts`, `stsc`, `stco`, `co64` and `elst` show only their entry counts; sample entries, fragments, encryption and item metadata are shown as opaque data
 - QuickTime-style `meta` boxes and the `dref`/`ipro` container prefixes are not handled correctly, and only the first iTunes `data` value is decoded
@@ -126,6 +126,30 @@ Options:
   -h, --help        Print help
   -V, --version     Print version
 ```
+
+### Diagnostics and Exit Status
+
+The dissection is written to standard output. Problems are listed afterwards on standard error, one
+line each, with the path and offset of the affected box or frame:
+
+```text
+✗ malformed 'moov/mvhd' at offset 0x00000024: mvhd box too short
+! unsupported 'TYER' at offset 0x00000000: 'TYER' is not a valid ID3v2.4 frame ID (may be from ID3v2.3 or other version)
+! limit exceeded 'CHAP/CHAP/CHAP/CHAP/CHAP' at offset 0x00000000: Embedded frame depth limit of 4 reached; deeper sub-frames are not decoded
+```
+
+- **malformed** (`✗`) - a known structure violates its specification; it is shown without (or with partial) decoded content
+- **unsupported** (`!`) - a structure is kept as raw data because it is not defined for this context
+- **limit exceeded** (`!`) - a resource limit was reached; later content of the same kind is not dissected
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Dissection completed; no malformed structures (unsupported content and limits only warn) |
+| 1 | The file could not be dissected: it cannot be opened or read, or it is too short for format detection |
+| 2 | Dissection completed, but at least one known structure is malformed |
+
+Diagnostics are reported regardless of the output selection: a malformed box hidden by `--header` or
+without `--verbose` still produces its diagnostic and exit status 2.
 
 ## Sample Output
 

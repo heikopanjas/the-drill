@@ -1,6 +1,8 @@
 use crate::{
     Result,
     cli::DissectOptions,
+    diagnostic::DissectSession,
+    dissection::DissectedFormat,
     media_dissector::{MediaDissector, ReadSeek}
 };
 
@@ -14,10 +16,9 @@ impl MediaDissector for UnknownDissector
         "Unknown"
     }
 
-    fn dissect_with_options(&self, _source: &mut dyn ReadSeek, _options: &DissectOptions) -> Result<()>
+    fn dissect(&self, _source: &mut dyn ReadSeek, _options: &DissectOptions, _session: &mut DissectSession) -> Result<DissectedFormat>
     {
-        println!("Unknown format - no suitable dissector available");
-        Ok(())
+        Ok(DissectedFormat::Unknown)
     }
 
     fn can_handle(&self, _header: &[u8]) -> bool

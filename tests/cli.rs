@@ -1,0 +1,159 @@
+//! End-to-end tests of the `dissect` command: standard output, diagnostics on standard error, and exit status
+
+// Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
+#![allow(clippy::bool_comparison)]
+
+use std::{fs, path::PathBuf, process::Command};
+
+#[path = "../src/test_fixtures.rs"] mod fixtures;
+
+/// Output of one CLI run
+struct Run
+{
+    status: Option<i32>,
+    stdout: String,
+    stderr: String
+}
+
+/// Writes `bytes` to a temporary file named after `name`, runs `the-drill dissect` on it with `args`, and removes it
+fn dissect(name: &str, bytes: &[u8], args: &[&str]) -> Run
+{
+    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-{}", std::process::id(), name));
+    fs::write(&path, bytes).unwrap();
+    let run = dissect_path(&path, args);
+    fs::remove_file(&path).unwrap();
+    run
+}
+
+/// Runs `the-drill dissect` on `path` with `args`
+fn dissect_path(path: &PathBuf, args: &[&str]) -> Run
+{
+    let output = Command::new(env!("CARGO_BIN_EXE_the-drill")).arg("dissect").arg(path).args(args).output().unwrap();
+    Run {
+        status: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+}
+
+/// Builds `ftyp` followed by a `moov` whose `mvhd` cannot be decoded, between two valid siblings
+fn malformed_mvhd_file() -> Vec<u8>
+{
+    let moov = [fixtures::isobmff_box(b"free", &[]), fixtures::isobmff_box(b"mvhd", &[0, 0]), fixtures::isobmff_box(b"skip", &[])].concat();
+    [fixtures::ftyp(), fixtures::isobmff_box(b"moov", &moov)].concat()
+}
+
+#[test]
+fn test_valid_files_exit_zero_without_diagnostics()
+{
+    for (name, bytes) in [("sample.mp4", fixtures::sample_isobmff_file()), ("v3.mp3", fixtures::sample_id3_tag(3)), ("v4.mp3", fixtures::sample_id3_tag(4))]
+    {
+        let run = dissect(name, &bytes, &["--all", "--verbose", "--dump"]);
+        assert_eq!(run.status, Some(0), "{}: {}", name, run.stderr);
+        assert!(run.stderr.is_empty(), "{}: {}", name, run.stderr);
+        assert!(run.stdout.contains("Detected format:"));
+    }
+}
+
+#[test]
+fn test_malformed_box_exits_two_and_keeps_siblings()
+{
+    let run = dissect("mvhd.mp4", &malformed_mvhd_file(), &["--all", "--verbose"]);
+
+    assert_eq!(run.status, Some(2));
+    assert!(run.stderr.contains("malformed 'moov/mvhd' at offset 0x00000024"), "{}", run.stderr);
+    for box_type in ["'free'", "'mvhd'", "'skip'"]
+    {
+        assert!(run.stdout.contains(box_type), "{} missing from:\n{}", box_type, run.stdout);
+    }
+}
+
+#[test]
+fn test_header_only_output_still_reports_malformed_boxes()
+{
+    let run = dissect("mvhd-header.mp4", &malformed_mvhd_file(), &["--header"]);
+
+    assert_eq!(run.status, Some(2));
+    assert!(run.stdout.contains("Box Structure") == false);
+    assert!(run.stderr.contains("malformed 'moov/mvhd'"));
+}
+
+#[test]
+fn test_malformed_box_hidden_without_verbose_is_still_reported()
+{
+    // stts is hidden unless --verbose is given; a truncated one must still be diagnosed
+    let stbl = fixtures::isobmff_box(b"stbl", &fixtures::isobmff_box(b"stts", &[0, 0, 0]));
+    let run = dissect("stts.mp4", &[fixtures::ftyp(), stbl].concat(), &["--data"]);
+
+    assert_eq!(run.status, Some(2));
+    assert!(run.stdout.contains("'stts'") == false);
+    assert!(run.stderr.contains("malformed 'stbl/stts'"), "{}", run.stderr);
+}
+
+#[test]
+fn test_invalid_box_size_reports_and_keeps_earlier_boxes()
+{
+    // Review probe overflow-size: a largesize of u64::MAX after ftyp
+    let bytes = [fixtures::ftyp(), fixtures::raw_box_header(1, b"free", Some(u64::MAX))].concat();
+    let run = dissect("overflow.mp4", &bytes, &["--data"]);
+
+    assert_eq!(run.status, Some(2));
+    assert!(run.stdout.contains("'ftyp'"));
+    assert!(run.stderr.contains("malformed 'free' at offset 0x00000014"), "{}", run.stderr);
+}
+
+#[test]
+fn test_unsupported_frame_warns_but_exits_zero()
+{
+    let body = [fixtures::id3_frame(4, b"TYER", b"\x032026"), fixtures::id3_frame(4, b"TIT2", b"\x03title")].concat();
+    let run = dissect("tyer.mp3", &fixtures::id3_tag(4, 0, &body), &[]);
+
+    assert_eq!(run.status, Some(0));
+    assert!(run.stderr.contains("unsupported 'TYER'"), "{}", run.stderr);
+    assert!(run.stdout.contains("title"));
+}
+
+#[test]
+fn test_undecodable_frame_exits_two()
+{
+    let body = [fixtures::id3_frame(4, b"TIT2", b"\x09bad"), fixtures::id3_frame(4, b"TALB", b"\x03album")].concat();
+    let run = dissect("bad-encoding.mp3", &fixtures::id3_tag(4, 0, &body), &["--data"]);
+
+    assert_eq!(run.status, Some(2));
+    assert!(run.stderr.contains("malformed 'TIT2' at offset 0x00000000"), "{}", run.stderr);
+    assert!(run.stdout.contains("album"));
+}
+
+#[test]
+fn test_data_output_omits_raw_tag_header()
+{
+    let run = dissect("data.mp3", &fixtures::sample_id3_tag(4), &["--data"]);
+
+    assert_eq!(run.status, Some(0));
+    assert!(run.stdout.contains("Raw header bytes") == false);
+    assert!(run.stdout.contains("ID3v2.4 Frames:"));
+}
+
+#[test]
+fn test_truncated_tag_is_malformed_in_every_mode()
+{
+    let mut bytes = fixtures::id3_tag(4, 0, &fixtures::id3_frame(4, b"TIT2", b"\x03title"));
+    bytes.truncate(15);
+    for args in [&["--header"][..], &["--data"], &[]]
+    {
+        let run = dissect("truncated.mp3", &bytes, args);
+        assert_eq!(run.status, Some(2), "{:?}", args);
+        assert!(run.stderr.contains("malformed 'tag header'"), "{:?}: {}", args, run.stderr);
+    }
+}
+
+#[test]
+fn test_missing_file_exits_one_with_path()
+{
+    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-missing", std::process::id()));
+    let run = dissect_path(&path, &[]);
+
+    assert_eq!(run.status, Some(1));
+    assert!(run.stderr.contains(&format!("Failed to open {}", path.display())), "{}", run.stderr);
+    assert!(run.stdout.is_empty());
+}

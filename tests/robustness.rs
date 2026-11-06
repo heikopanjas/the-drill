@@ -1,16 +1,16 @@
 //! Robustness properties: arbitrary and mutated input never panics and always terminates
 
-use std::io::Cursor;
+use std::io::{Cursor, sink};
 
 use proptest::{collection::vec, option, prelude::*};
 use the_drill::{DissectOptions, Result, dissect_source};
 
 #[path = "../src/test_fixtures.rs"] mod fixtures;
 
-/// Detects and dissects `bytes` as a complete in-memory file with every output section enabled
+/// Detects, dissects and renders `bytes` as a complete in-memory file with every output section enabled
 fn dissect(bytes: &[u8]) -> Result<()>
 {
-    dissect_source(&mut Cursor::new(bytes), &DissectOptions::ALL)
+    dissect_source(&mut Cursor::new(bytes), &DissectOptions::ALL)?.render(&DissectOptions::ALL, &mut sink())
 }
 
 /// Generates copies of `base` with up to 8 random byte overwrites and an optional truncation
@@ -32,11 +32,14 @@ fn mutated(base: Vec<u8>) -> impl Strategy<Value = Vec<u8>>
 }
 
 #[test]
-fn test_valid_samples_dissect_successfully()
+fn test_valid_samples_dissect_without_diagnostics()
 {
-    dissect(&fixtures::sample_isobmff_file()).unwrap();
-    dissect(&fixtures::sample_id3_tag(3)).unwrap();
-    dissect(&fixtures::sample_id3_tag(4)).unwrap();
+    for sample in [fixtures::sample_isobmff_file(), fixtures::sample_id3_tag(3), fixtures::sample_id3_tag(4)]
+    {
+        let dissection = dissect_source(&mut Cursor::new(sample), &DissectOptions::ALL).unwrap();
+        assert!(dissection.report.diagnostics().is_empty(), "{:?}", dissection.report.diagnostics());
+        dissection.render(&DissectOptions::ALL, &mut sink()).unwrap();
+    }
 }
 
 proptest! {

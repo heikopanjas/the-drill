@@ -5,7 +5,9 @@
 
 mod byte_reader;
 mod cli;
+mod diagnostic;
 mod dissect;
+mod dissection;
 mod dissector_builder;
 mod hexdump;
 mod id3v2;
@@ -17,7 +19,9 @@ mod unknown_dissector;
 
 pub use anyhow::Result;
 pub use cli::{Cli, Commands, DissectArgs, DissectOptions};
+pub use diagnostic::{Diagnostic, DiagnosticKind, DissectReport};
 pub use dissect::{dissect_file, dissect_source};
+pub use dissection::Dissection;
 pub use media_dissector::ReadSeek;
 
 /// Early-return guard macro for precondition checks

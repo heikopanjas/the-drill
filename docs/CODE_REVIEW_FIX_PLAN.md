@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); step 03 done (v3.0.5); step 16a done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -628,7 +628,25 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   false, evaluates its return expression only on failure, and works for Result,
   Option and bare return values. Exercise both library and binary compilation.
   Depends on 01; the minimal prerequisite may accompany 01/02 as described above.
-- [ ] **04 — Error and decoding status contract (F05).** Separate decoding from
+- [x] **04 — Error and decoding status contract (F05).** Done in 3.1.0:
+  dissectors return a `DissectedFormat` model and record problems in a
+  `DissectSession`; `Dissection::render` writes to any `Write`, so nothing
+  prints during dissection. Diagnostics are `Malformed`, `Unsupported` or
+  `LimitExceeded` with path and offset (the plan's separate `Skipped` kind was
+  not needed: payload skips are a documented policy, not a finding). The CLI
+  prints them on stderr after the output and exits 0/1/2. ISOBMFF leaf and
+  iTunes decode failures keep the raw box; an invalid box header ends only its
+  parent. ID3v2.3/2.4 share one walker (`id3v2/walker.rs`), model
+  (`id3v2/tag.rs`) and renderer (`id3v2/render.rs`), replacing the two
+  duplicated 500-line dissectors and their `continue` guards; frame decode
+  failures, zero-size and oversized frames, invalid extended headers,
+  synchsafe violations and tags larger than the file are diagnostics.
+  Frame IDs defined only for the other version are `Unsupported` (exit 0)
+  until 10d. `--data` no longer prints the raw tag header (part of F22).
+  `tests/cli.rs` covers status and stderr through the real binary; fuzzing
+  (3 minutes per target, 6.3M runs) found no failures. Original step text
+  follows.
+  **04 — Error and decoding status contract (F05).** Separate decoding from
   a fallible output writer; expose previously discarded errors and specify CLI
   exit semantics. Preserve malformed, unsupported, skipped and decoded outcomes
   with type/path/offset context as meaningful domain states. Use Option for absent

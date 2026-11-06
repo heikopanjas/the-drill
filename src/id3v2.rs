@@ -6,8 +6,11 @@
 
 // Core types and utilities
 pub mod frame;
+pub mod render;
+pub mod tag;
 pub mod text_encoding;
 pub mod tools;
+pub mod walker;
 
 // Version-specific dissectors
 pub mod dissectors

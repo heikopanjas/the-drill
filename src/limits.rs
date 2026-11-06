@@ -1,9 +1,8 @@
 //! Resource limits for dissecting untrusted input
 
 use anyhow::anyhow;
-use owo_colors::OwoColorize;
 
-use crate::Result;
+use crate::{Result, require};
 
 /// Resource limits applied while dissecting one file
 ///
@@ -39,15 +38,13 @@ impl Default for DissectLimits
 
 /// Running resource usage of one dissection, checked against its limits
 ///
-/// Every limit that is hit is recorded once as a notice, so callers can degrade gracefully and still report what
-/// was left out.
+/// Charges fail once a limit is reached, so callers can stop the affected structure and report the omission.
 #[derive(Debug)]
 pub struct Budget
 {
     limits:         DissectLimits,
     nodes:          usize,
-    retained_bytes: u64,
-    notices:        Vec<String>
+    retained_bytes: u64
 }
 
 impl Budget
@@ -55,7 +52,7 @@ impl Budget
     /// Creates an unused budget with the given limits
     pub fn new(limits: DissectLimits) -> Self
     {
-        Self { limits, nodes: 0, retained_bytes: 0, notices: Vec::new() }
+        Self { limits, nodes: 0, retained_bytes: 0 }
     }
 
     /// Returns the limits this budget enforces
@@ -64,32 +61,14 @@ impl Budget
         &self.limits
     }
 
-    /// Returns the recorded limit notices in the order they first occurred
-    pub fn notices(&self) -> &[String]
-    {
-        &self.notices
-    }
-
-    /// Records a notice about omitted content, ignoring exact repeats
-    pub fn notice(&mut self, message: String)
-    {
-        if self.notices.contains(&message) == false
-        {
-            self.notices.push(message);
-        }
-    }
-
     /// Charges one retained node
     ///
     /// # Errors
     ///
-    /// Returns an error, and records a notice, if the node limit is already reached
+    /// Returns an error if the node limit is already reached
     pub fn charge_node(&mut self) -> Result<()>
     {
-        if self.nodes >= self.limits.max_nodes
-        {
-            return Err(self.exhausted(format!("Node limit of {} reached; further structures are not dissected", self.limits.max_nodes)));
-        }
+        require!(self.nodes < self.limits.max_nodes, Err(anyhow!("Node limit of {} reached; further structures are not dissected", self.limits.max_nodes)));
         self.nodes += 1;
         Ok(())
     }
@@ -98,33 +77,15 @@ impl Budget
     ///
     /// # Errors
     ///
-    /// Returns an error, and records a notice, if retaining `count` more bytes would exceed the byte limit
+    /// Returns an error if retaining `count` more bytes would exceed the byte limit
     pub fn charge_bytes(&mut self, count: u64) -> Result<()>
     {
-        if count > self.limits.max_retained_bytes - self.retained_bytes
-        {
-            return Err(self.exhausted(format!("Retained payload limit of {} bytes reached; further payloads are not read", self.limits.max_retained_bytes)));
-        }
+        require!(
+            count <= self.limits.max_retained_bytes - self.retained_bytes,
+            Err(anyhow!("Retained payload limit of {} bytes reached; further payloads are not read", self.limits.max_retained_bytes))
+        );
         self.retained_bytes += count;
         Ok(())
-    }
-
-    /// Prints the recorded notices as warnings
-    ///
-    /// Temporary output path until dissection reports typed diagnostics.
-    pub fn print_notices(&self)
-    {
-        for notice in self.notices()
-        {
-            println!("{}", format!("WARNING: {}", notice).yellow());
-        }
-    }
-
-    /// Records a limit notice and returns it as an error
-    fn exhausted(&mut self, message: String) -> anyhow::Error
-    {
-        self.notice(message.clone());
-        anyhow!(message)
     }
 }
 
@@ -142,7 +103,7 @@ mod tests
     use super::*;
 
     #[test]
-    fn test_charge_node_stops_at_limit_and_notices_once()
+    fn test_charge_node_stops_at_limit()
     {
         let mut budget = Budget::new(DissectLimits { max_nodes: 2, ..DissectLimits::default() });
 
@@ -150,7 +111,6 @@ mod tests
         assert!(budget.charge_node().is_ok());
         assert!(budget.charge_node().is_err());
         assert!(budget.charge_node().is_err());
-        assert_eq!(budget.notices().len(), 1);
     }
 
     #[test]
@@ -163,16 +123,5 @@ mod tests
         assert!(budget.charge_bytes(6).is_ok());
         assert!(budget.charge_bytes(1).is_err());
         assert!(budget.charge_bytes(u64::MAX).is_err());
-        assert_eq!(budget.notices().len(), 1);
-    }
-
-    #[test]
-    fn test_notice_ignores_repeats()
-    {
-        let mut budget = Budget::default();
-        budget.notice("a".to_string());
-        budget.notice("b".to_string());
-        budget.notice("a".to_string());
-        assert_eq!(budget.notices(), ["a", "b"]);
     }
 }

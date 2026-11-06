@@ -1,33 +1,48 @@
 //! Dissection entry points for files and in-memory sources
 
-use std::{fs::File, path::Path};
+use std::{fs::File, io::Write, path::Path};
 
 use anyhow::Context;
 
-use crate::{Result, cli::DissectOptions, dissector_builder::DissectorBuilder, media_dissector::ReadSeek};
+use crate::{
+    Result,
+    cli::DissectOptions,
+    diagnostic::{DissectReport, DissectSession},
+    dissection::Dissection,
+    dissector_builder::DissectorBuilder,
+    media_dissector::ReadSeek
+};
 
-/// Detects the format of the file at `path` and prints its dissection
+/// Dissects the file at `path` and writes the sections selected by `options` to `out`
+///
+/// Returns the diagnostics found, so the caller can report them and choose an exit status.
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be opened or read, or if the dissection fails
-pub fn dissect_file(path: &Path, options: &DissectOptions) -> Result<()>
+/// Returns an error if the file cannot be opened or read, or if writing fails
+pub fn dissect_file(path: &Path, options: &DissectOptions, out: &mut dyn Write) -> Result<DissectReport>
 {
     let mut file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
 
-    println!("Analyzing file: {}", path.display());
-    dissect_source(&mut file, options).with_context(|| format!("Failed to dissect {}", path.display()))
+    writeln!(out, "Analyzing file: {}", path.display())?;
+    let dissection = dissect_source(&mut file, options).with_context(|| format!("Failed to dissect {}", path.display()))?;
+    dissection.render(options, out)?;
+    out.flush()?;
+    Ok(dissection.report)
 }
 
-/// Detects the format of `source` and prints its dissection
+/// Detects the format of `source` and dissects it without producing output
+///
+/// `options` lets dissectors skip reading data that will not be rendered.
 ///
 /// # Errors
 ///
-/// Returns an error if reading fails, the source is too short for format detection, or the dissection fails
-pub fn dissect_source(source: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>
+/// Returns an error if reading fails or the source is too short for format detection
+pub fn dissect_source(source: &mut dyn ReadSeek, options: &DissectOptions) -> Result<Dissection>
 {
     let dissector = DissectorBuilder::new().build_for_file(source)?;
+    let mut session = DissectSession::default();
+    let format = dissector.dissect(source, options, &mut session)?;
 
-    println!("Detected format: {} ({})", dissector.media_type(), dissector.name());
-    dissector.dissect_with_options(source, options)
+    Ok(Dissection { media_type: dissector.media_type(), dissector_name: dissector.name(), format, report: session.report })
 }

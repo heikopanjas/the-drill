@@ -78,7 +78,9 @@ See skill: `git-workflow`
 - Main entry point: `src/main.rs` (CLI parsing and error reporting; delegates to the library)
 - Library root: `src/lib.rs` (module declarations, public re-exports, `anyhow::Result`, `require!` macro)
 - Core modules:
-  - `src/dissect.rs` - Entry points `dissect_file` and `dissect_source` (detection plus dissection of any `ReadSeek` source)
+  - `src/dissect.rs` - Entry points `dissect_file` (dissect and render a file, return its diagnostics) and `dissect_source` (detect and dissect any `ReadSeek` source without output)
+  - `src/dissection.rs` - `Dissection` (format model plus diagnostics) and its `render` to any `Write`
+  - `src/diagnostic.rs` - `Diagnostic`, `DiagnosticKind` (malformed, unsupported, limit exceeded), `DissectReport` and the per-dissection `DissectSession` (budget plus report)
   - `src/test_fixtures.rs` - Byte-level ISOBMFF/ID3v2 fixture builders shared by unit tests, integration tests and fuzz targets
   - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
   - `src/limits.rs` - Dissection resource limits and the per-dissection budget
@@ -92,9 +94,12 @@ See skill: `git-workflow`
   - `src/id3v2.rs` - Module entry point and re-exports
   - `src/id3v2/frame.rs` - ID3v2 frame data structure and parsing utilities
   - `src/id3v2/text_encoding.rs` - Text encoding types and decoding utilities
-  - `src/id3v2/tools.rs` - Utility functions (synchsafe integers, unsynchronization, frame flags)
-  - `src/id3v2/dissectors/v3.rs` - Specialized ID3v2.3 frame dissection
-  - `src/id3v2/dissectors/v4.rs` - Specialized ID3v2.4 frame dissection
+  - `src/id3v2/tools.rs` - Utility functions (tag header reading, synchsafe integers, unsynchronization, frame ID tables, embedded frames, frame header display)
+  - `src/id3v2/tag.rs` - Dissected tag model (`Id3v2Tag`, body, extended header, frame entries)
+  - `src/id3v2/walker.rs` - Shared, version-parameterized walk over tag header, extended header and frames
+  - `src/id3v2/render.rs` - Text rendering of dissected tags
+  - `src/id3v2/dissectors/v3.rs` - ID3v2.3 dissector (identity and detection; delegates to the walker)
+  - `src/id3v2/dissectors/v4.rs` - ID3v2.4 dissector (identity and detection; delegates to the walker)
   - `src/id3v2/frames/text.rs` - Text Information Frame (T*** frames except TXXX)
   - `src/id3v2/frames/url.rs` - URL Link Frame (W*** frames except WXXX)
   - `src/id3v2/frames/user_text.rs` - User-Defined Text Information Frame (TXXX)
@@ -137,7 +142,10 @@ See skill: `git-workflow`
 
 ### Technical Implementation
 
-- **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing unified interface with `dissect_with_options()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
+- **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing `dissect()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
+- **Dissection and Rendering Are Separate**: `dissect()` builds a format model and records problems in a `DissectSession`; it never prints. `Dissection::render()` writes the selected sections to any `Write`. New decoders must follow this split
+- **Diagnostics Contract**: Recoverable problems are diagnostics, not errors: `Malformed` for known structures that violate their specification (decoded content missing or partial), `Unsupported` for valid data kept raw, `LimitExceeded` for resource limits (reported once, at the first location). Only failures that prevent any dissection (I/O, detection) are `Err`. Never guess the next offset after an invalid size; stop the affected parent instead
+- **Exit Status**: 0 = no malformed structures, 1 = fatal error, 2 = dissection completed with malformed structures. Diagnostics go to standard error after the dissection output
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
@@ -177,7 +185,8 @@ See skill: `git-workflow`
 - Unit tests: Prefer colocated Rust unit tests in the same file under `#[cfg(test)]` when applicable
 - Integration tests: Add under `tests/` when cross-module behavior needs verification
 - Fixtures: Build synthetic inputs with `src/test_fixtures.rs`; integration tests include it via `#[path = "../src/test_fixtures.rs"] mod fixtures;`. Never commit private media
-- Robustness: `tests/robustness.rs` runs proptest properties (arbitrary and mutated input must not panic) through `dissect_source`
+- CLI: `tests/cli.rs` runs the built binary and checks standard output, diagnostics on standard error, and exit status
+- Robustness: `tests/robustness.rs` runs proptest properties (arbitrary and mutated input must not panic) through `dissect_source` and rendering into `io::sink()`
 - Fuzzing: `fuzz/` contains cargo-fuzz targets (`dissect_any`, `dissect_isobmff`, `dissect_id3v2`); run manually after walker or decoder changes, and turn every crash into a regression test
 - Test coverage requirements: No explicit numeric threshold documented; ensure changed behavior is validated appropriately
 - Testing framework: Rust built-in test framework via `cargo test`

@@ -4,6 +4,18 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.1.0, diagnostics and exit status contract, 17:20 CET)
+
+- fixed f05: malformed boxes and frames are no longer silently shown as successful; they produce diagnostics on standard error with their path and offset
+- new exit status contract: 0 = no malformed structures, 1 = file could not be dissected, 2 = dissection completed with malformed structures; unsupported content and resource limits only warn
+- dissection builds a model and never prints; `Dissection::render` writes to any writer, so tests and fuzzers run without stdout
+- an invalid isobmff box size now ends only its parent instead of aborting the whole dissection; earlier boxes and the parent's siblings are shown
+- merged the duplicated id3v2.3/2.4 dissectors into one walker, model and renderer (about 1,000 lines removed)
+- `--data` no longer prints the raw id3v2 tag header bytes
+- added cli integration tests (tests/cli.rs) for output, diagnostics and exit status; fuzzed the new pipeline for 6.3 million runs without failures
+- rationale: a diagnostic tool must distinguish decoded, unsupported and malformed content, and scripts need a reliable status
+- version bump: 3.0.5 to 3.1.0 (MINOR - new exit status and diagnostics output); treat it as breaking if scripts relied on exit 0 for malformed files, which previously also crashed with 101 or exited 1 on some inputs
+
 ### 2026-11-06 (v3.0.5, ci quality gates and honest readme, 16:10 CET)
 
 - pinned the toolchain to nightly-2026-10-31 in rust-toolchain.toml; both workflows install it with `rustup toolchain install` instead of an unpinned nightly

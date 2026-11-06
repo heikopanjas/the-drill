@@ -1,6 +1,6 @@
 use std::io::{Read, Seek, SeekFrom};
 
-use crate::{Result, cli::DissectOptions};
+use crate::{Result, cli::DissectOptions, diagnostic::DissectSession, dissection::DissectedFormat};
 
 /// Seekable byte source that dissectors read from
 ///
@@ -32,12 +32,15 @@ pub trait MediaDissector
     /// The type of media this dissector handles
     fn media_type(&self) -> &'static str;
 
-    /// Dissect the media source with specific output options
+    /// Dissect the media source into its format model without producing output
+    ///
+    /// Malformed, unsupported and limited content is recorded in `session`; only failures that prevent any further
+    /// dissection are returned as errors. `options` lets a dissector skip reading data that will not be shown.
     ///
     /// # Errors
     ///
-    /// Returns an error if reading fails or the structure cannot be dissected
-    fn dissect_with_options(&self, source: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>;
+    /// Returns an error if reading the source fails
+    fn dissect(&self, source: &mut dyn ReadSeek, options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>;
 
     /// Check if this dissector can handle the given file header
     fn can_handle(&self, header: &[u8]) -> bool;

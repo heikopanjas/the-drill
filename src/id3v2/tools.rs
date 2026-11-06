@@ -1,18 +1,16 @@
-use std::io::{SeekFrom, Write};
+use std::io::{ErrorKind, SeekFrom, Write};
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 
 use crate::{
     Result,
-    id3v2::frame::{FrameContext, Id3v2Frame},
+    diagnostic::DiagnosticKind,
+    id3v2::{
+        frame::{FrameContext, Id3v2Frame},
+        tag::TAG_HEADER_SIZE
+    },
     media_dissector::ReadSeek
 };
-
-/// Size of the fixed ID3v2 tag header
-const ID3V2_HEADER_SIZE: u64 = 10;
-
-/// ID3v2 header information: (major_version, minor_version, flags, size)
-pub type Id3v2Header = (u8, u8, u8, u32);
 
 /// Get a human-readable description for an ID3v2 frame ID (unified for v2.3 and v2.4)
 pub fn get_frame_description(frame_id: &str) -> &'static str
@@ -148,56 +146,26 @@ pub fn detect_mpeg_sync(header: &[u8]) -> bool
     header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0
 }
 
-/// Read and parse ID3v2 header, returning version info and tag size
-pub fn read_id3v2_header(file: &mut dyn ReadSeek) -> Result<Option<Id3v2Header>>
+/// Reads the 10-byte ID3v2 tag header at the start of `file`
+///
+/// Returns `None` if the file is shorter than a tag header or does not start with `ID3`. Leaves the position after the
+/// header.
+///
+/// # Errors
+///
+/// Returns an error if seeking or reading fails for a reason other than the file being too short
+pub fn read_id3v2_header(file: &mut dyn ReadSeek) -> Result<Option<[u8; TAG_HEADER_SIZE]>>
 {
-    // Seek to beginning and read ID3v2 header
     file.seek(SeekFrom::Start(0))?;
-    let mut id3_header = [0u8; 10];
+    let mut header = [0u8; TAG_HEADER_SIZE];
 
-    if file.read_exact(&mut id3_header).is_err()
+    match file.read_exact(&mut header)
     {
-        return Ok(None);
+        | Ok(()) if header.starts_with(b"ID3") => Ok(Some(header)),
+        | Ok(()) => Ok(None),
+        | Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
+        | Err(error) => Err(error).context("Failed to read the ID3v2 tag header")
     }
-
-    if &id3_header[0..3] != b"ID3"
-    {
-        return Ok(None);
-    }
-
-    let version_major = id3_header[3];
-    let version_minor = id3_header[4];
-    let flags = id3_header[5];
-
-    // Add diagnostic output for raw header bytes
-    println!(
-        "  Raw header bytes: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}]",
-        id3_header[0], id3_header[1], id3_header[2], id3_header[3], id3_header[4], id3_header[5], id3_header[6], id3_header[7], id3_header[8], id3_header[9]
-    );
-
-    // Calculate tag size (synchsafe integer)
-    let size = decode_synchsafe_int(&id3_header[6..10]);
-
-    // Add diagnostic for size bytes
-    println!("  Size bytes: [0x{:02X}, 0x{:02X}, 0x{:02X}, 0x{:02X}]", id3_header[6], id3_header[7], id3_header[8], id3_header[9]);
-
-    // Validate synchsafe format (each byte should have MSB = 0)
-    let mut synchsafe_violation = false;
-    for (i, &byte) in id3_header[6..10].iter().enumerate()
-    {
-        if byte & 0x80 != 0
-        {
-            println!("  WARNING: Size byte {} (0x{:02X}) violates synchsafe format (MSB set)!", i, byte);
-            synchsafe_violation = true;
-        }
-    }
-
-    if synchsafe_violation
-    {
-        println!("  ERROR: Invalid synchsafe format detected in size field");
-    }
-
-    Ok(Some((version_major, version_minor, flags, size)))
 }
 
 /// Verifies that a tag body of `tag_size` bytes after the 10-byte header fits in a file of `file_len` bytes
@@ -210,7 +178,7 @@ pub fn read_id3v2_header(file: &mut dyn ReadSeek) -> Result<Option<Id3v2Header>>
 /// Returns an error if the tag body extends beyond the end of the file
 pub fn check_tag_fits(file_len: u64, tag_size: u32) -> Result<()>
 {
-    let available = file_len.saturating_sub(ID3V2_HEADER_SIZE);
+    let available = file_len.saturating_sub(TAG_HEADER_SIZE as u64);
     if u64::from(tag_size) > available
     {
         return Err(anyhow!("Tag size {} bytes exceeds the {} bytes that follow the header", tag_size, available));
@@ -303,19 +271,20 @@ pub fn is_valid_frame_for_version(frame_id: &str, version_major: u8) -> bool
 /// Parse embedded frames from raw frame data
 ///
 /// Used by both CHAP and CTOC frames to parse their embedded sub-frames. `parent` is the context of the frame that
-/// contains `frame_data`; the sub-frames are decoded one level deeper. Parsing stops, with a notice recorded in the
-/// budget, when the embedding depth, node or retained-byte limit is reached; the parent keeps its raw data.
+/// contains `frame_data`; the sub-frames are decoded one level deeper. Parsing stops with a limit diagnostic when the
+/// embedding depth, node or retained-byte limit is reached; the parent keeps its raw data. Sub-frames whose content
+/// cannot be decoded are kept with their raw data and reported as malformed.
 pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Vec<Id3v2Frame>
 {
-    let mut context = parent.embedded();
-    let max_depth = context.budget.limits().max_embedded_frame_depth;
-    if context.depth > max_depth
+    let max_depth = parent.session.budget.limits().max_embedded_frame_depth;
+    if parent.depth >= max_depth
     {
-        context.budget.notice(format!("Embedded frame depth limit of {} reached; deeper sub-frames are not decoded", max_depth));
+        let message = format!("Embedded frame depth limit of {} reached; deeper sub-frames are not decoded", max_depth);
+        parent.session.limit_exceeded(&parent.path, parent.offset as u64, message);
         return Vec::new();
     }
 
-    let version_major = context.version_major;
+    let version_major = parent.version_major;
     let mut embedded_frames = Vec::new();
     let mut pos = 0;
 
@@ -351,8 +320,13 @@ pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Ve
         let frame_flags = u16::from_be_bytes([frame_data[pos + 8], frame_data[pos + 9]]);
 
         // Ensure we have enough data for the complete frame and the budget to retain it
-        if pos + 10 + frame_size as usize > frame_data.len() || context.budget.charge_node().is_err() || context.budget.charge_bytes(u64::from(frame_size)).is_err()
+        if pos + 10 + frame_size as usize > frame_data.len()
         {
+            break;
+        }
+        if let Err(error) = parent.session.budget.charge_node().and_then(|()| parent.session.budget.charge_bytes(u64::from(frame_size)))
+        {
+            parent.session.limit_exceeded(&parent.path, parent.offset as u64, error);
             break;
         }
 
@@ -363,7 +337,11 @@ pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Ve
         let mut embedded_frame = Id3v2Frame::new_with_offset(frame_id, frame_size, frame_flags, pos, data);
 
         // Parse the embedded frame content for rich display; on failure the frame keeps its raw data
-        let _ = embedded_frame.parse_content(&mut context);
+        let mut context = parent.embedded(&embedded_frame);
+        if let Err(error) = embedded_frame.parse_content(&mut context)
+        {
+            context.session.report.push(DiagnosticKind::Malformed, &context.path, pos as u64, error);
+        }
 
         embedded_frames.push(embedded_frame);
 
@@ -432,6 +410,7 @@ mod tests
 {
     use super::*;
     use crate::{
+        diagnostic::DissectSession,
         id3v2::frame::Id3v2FrameContent,
         limits::{Budget, DissectLimits},
         test_fixtures::{chap_payload, ctoc_payload, id3_frame}
@@ -466,12 +445,14 @@ mod tests
         }
     }
 
-    /// Decodes `bytes` as embedded frames of a top-level frame and returns the frames and the budget notices
+    /// Decodes `bytes` as embedded frames of a top-level CHAP frame and returns the frames and the limit diagnostics
     fn decode(bytes: &[u8], limits: DissectLimits) -> (Vec<Id3v2Frame>, Vec<String>)
     {
-        let mut budget = Budget::new(limits);
-        let frames = parse_embedded_frames(bytes, &mut FrameContext::new(4, &mut budget));
-        (frames, budget.notices().to_vec())
+        let mut session = DissectSession { budget: Budget::new(limits), ..DissectSession::default() };
+        let parent = Id3v2Frame::new_with_offset("CHAP".to_string(), 0, 0, 0, Vec::new());
+        let frames = parse_embedded_frames(bytes, &mut FrameContext::new(4, &parent, &mut session));
+        let notices = session.report.diagnostics().iter().map(|diagnostic| diagnostic.message.clone()).collect();
+        (frames, notices)
     }
 
     /// Returns the number of nested frame levels below and including `frames`

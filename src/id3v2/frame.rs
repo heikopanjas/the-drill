@@ -4,20 +4,20 @@ use anyhow::anyhow;
 
 use crate::{
     Result,
+    diagnostic::DissectSession,
     id3v2::{
         frames::{
             attached_picture::AttachedPictureFrame, chapter::ChapterFrame, comment::CommentFrame, table_of_contents::TableOfContentsFrame, text::TextFrame,
             unique_file_id::UniqueFileIdFrame, url::UrlFrame, user_text::UserTextFrame, user_url::UserUrlFrame
         },
         tools::get_frame_description
-    },
-    limits::Budget
+    }
 };
 
-/// Decoding state shared by a frame and the frames embedded in it
+/// Decoding state of one frame, shared with the frames embedded in it
 ///
-/// Top-level frames have depth 0; each CHAP/CTOC level increments it. The budget is shared by the whole tag so
-/// nested and sibling frames together stay within the dissection limits.
+/// Top-level frames have depth 0; each CHAP/CTOC level increments it. The session is shared by the whole tag so
+/// nested and sibling frames together stay within the dissection limits and report into one diagnostics list.
 #[derive(Debug)]
 pub struct FrameContext<'a>
 {
@@ -25,22 +25,32 @@ pub struct FrameContext<'a>
     pub version_major: u8,
     /// Embedding depth of the frame being decoded
     pub depth:         usize,
-    /// Resource budget of the current tag
-    pub budget:        &'a mut Budget
+    /// Diagnostic path of the frame being decoded, such as `CHAP/TIT2`
+    pub path:          String,
+    /// Offset of the frame being decoded, as shown in the dissection output
+    pub offset:        usize,
+    /// Budget and diagnostics of the current dissection
+    pub session:       &'a mut DissectSession
 }
 
 impl<'a> FrameContext<'a>
 {
-    /// Creates the context for top-level frames of a tag
-    pub fn new(version_major: u8, budget: &'a mut Budget) -> Self
+    /// Creates the context for the top-level frame `frame`
+    pub fn new(version_major: u8, frame: &Id3v2Frame, session: &'a mut DissectSession) -> Self
     {
-        Self { version_major, depth: 0, budget }
+        Self { version_major, depth: 0, path: frame.id.clone(), offset: frame.offset.unwrap_or_default(), session }
     }
 
-    /// Creates the context for frames embedded one level below this one
-    pub fn embedded(&mut self) -> FrameContext<'_>
+    /// Creates the context for `frame`, embedded one level below the frame of this context
+    pub fn embedded(&mut self, frame: &Id3v2Frame) -> FrameContext<'_>
     {
-        FrameContext { version_major: self.version_major, depth: self.depth + 1, budget: self.budget }
+        FrameContext {
+            version_major: self.version_major,
+            depth:         self.depth + 1,
+            path:          format!("{}/{}", self.path, frame.id),
+            offset:        frame.offset.unwrap_or_default(),
+            session:       self.session
+        }
     }
 }
 
