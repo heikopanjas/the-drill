@@ -1,10 +1,13 @@
 //! Consistency checks across movie fragments and the boxes that describe them
 
+use std::collections::HashMap;
+
 use crate::{
     diagnostic::{DiagnosticKind, DissectReport, child_path},
     isobmff::{
         r#box::IsobmffBox,
-        content::{IsobmffContent, TrackExtendsBox, TrackFragmentHeaderBox, TrackRunBox}
+        content::{IsobmffContent, SampleGroupDescriptionBox, TrackExtendsBox, TrackFragmentHeaderBox, TrackRunBox},
+        track_check::SampleExtras
     }
 };
 
@@ -19,17 +22,7 @@ const DEFAULT_BASE_IS_MOOF: u32 = 0x02_0000;
 /// malformed at the path of the box concerned.
 pub fn check_fragments(boxes: &[IsobmffBox], file_len: u64, report: &mut DissectReport)
 {
-    let moov = boxes.iter().find(|isobmff_box| isobmff_box.box_type == b"moov");
-    let track_defaults: Option<Vec<&TrackExtendsBox>> = moov.map(|moov| {
-        children(moov, b"mvex")
-            .flat_map(|mvex| mvex.children.iter())
-            .filter_map(|child| match &child.content
-            {
-                | Some(IsobmffContent::TrackExtends(trex)) => Some(trex),
-                | _ => None
-            })
-            .collect()
-    });
+    let movie = boxes.iter().find(|isobmff_box| isobmff_box.box_type == b"moov").map(MovieDefaults::of);
 
     let mut previous_sequence: Option<u32> = None;
     for top in boxes
@@ -52,7 +45,7 @@ pub fn check_fragments(boxes: &[IsobmffBox], file_len: u64, report: &mut Dissect
 
             for traf in children(top, b"traf")
             {
-                check_track_fragment(top, traf, &child_path(&path, "traf"), track_defaults.as_deref(), file_len, report);
+                check_track_fragment(top, traf, &child_path(&path, "traf"), movie.as_ref(), file_len, report);
             }
         }
         else if top.box_type == b"mfra" &&
@@ -65,6 +58,54 @@ pub fn check_fragments(boxes: &[IsobmffBox], file_len: u64, report: &mut Dissect
     }
 }
 
+/// What the movie defines for the tracks its fragments extend
+struct MovieDefaults<'a>
+{
+    track_extends: Vec<&'a TrackExtendsBox>,
+    /// Sample group descriptions of each track's sample table, by track ID
+    descriptions:  HashMap<u32, Vec<&'a SampleGroupDescriptionBox>>
+}
+
+impl<'a> MovieDefaults<'a>
+{
+    /// Collects the `trex` boxes and the sample group descriptions of every track of `moov`
+    fn of(moov: &'a IsobmffBox) -> Self
+    {
+        let track_extends = children(moov, b"mvex")
+            .flat_map(|mvex| mvex.children.iter())
+            .filter_map(|child| match &child.content
+            {
+                | Some(IsobmffContent::TrackExtends(trex)) => Some(trex),
+                | _ => None
+            })
+            .collect();
+        let mut descriptions = HashMap::new();
+        for trak in children(moov, b"trak")
+        {
+            let track_id = trak.children.iter().find_map(|child| match &child.content
+            {
+                | Some(IsobmffContent::TrackHeader(tkhd)) => Some(tkhd.track_id),
+                | _ => None
+            });
+            let stbl = children(trak, b"mdia").flat_map(|mdia| children(mdia, b"minf")).flat_map(|minf| children(minf, b"stbl")).next();
+            if let (Some(track_id), Some(stbl)) = (track_id, stbl)
+            {
+                let groups = stbl
+                    .children
+                    .iter()
+                    .filter_map(|child| match &child.content
+                    {
+                        | Some(IsobmffContent::SampleGroupDescription(sgpd)) => Some(sgpd),
+                        | _ => None
+                    })
+                    .collect();
+                descriptions.insert(track_id, groups);
+            }
+        }
+        MovieDefaults { track_extends, descriptions }
+    }
+}
+
 /// Returns the children of `parent` with type `box_type`
 fn children<'a>(parent: &'a IsobmffBox, box_type: &'a [u8; 4]) -> impl Iterator<Item = &'a IsobmffBox>
 {
@@ -72,7 +113,7 @@ fn children<'a>(parent: &'a IsobmffBox, box_type: &'a [u8; 4]) -> impl Iterator<
 }
 
 /// Checks one `traf` of `moof`: its track against `trex`, default resolution for its runs, and the extent of its data
-fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, track_defaults: Option<&[&TrackExtendsBox]>, file_len: u64, report: &mut DissectReport)
+fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, movie: Option<&MovieDefaults>, file_len: u64, report: &mut DissectReport)
 {
     let Some(tfhd) = traf.children.iter().find_map(|child| match &child.content
     {
@@ -84,6 +125,7 @@ fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, track_
         return;
     };
 
+    let track_defaults = movie.map(|movie| movie.track_extends.as_slice());
     let trex = track_defaults.and_then(|defaults| defaults.iter().find(|trex| trex.track_id == tfhd.track_id).copied());
     if let Some(defaults) = track_defaults &&
         trex.is_none() == true
@@ -119,6 +161,27 @@ fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, track_
         {
             malformed(format!("sample data ends at 0x{:08X}, beyond the end of the {}-byte file", end, file_len));
         }
+    }
+
+    // Per-sample tables and sample groups of the fragment cover the samples of its runs
+    let mut extras = SampleExtras::default();
+    for content in traf.children.iter().filter_map(|child| child.content.as_ref())
+    {
+        extras.collect(content);
+    }
+    let sample_count = traf
+        .children
+        .iter()
+        .filter_map(|child| match &child.content
+        {
+            | Some(IsobmffContent::TrackRun(trun)) => Some(u64::from(trun.sample_count)),
+            | _ => None
+        })
+        .sum();
+    let global = movie.map(|movie| movie.descriptions.get(&tfhd.track_id).map_or(&[][..], Vec::as_slice));
+    for problem in extras.problems(sample_count, global, true)
+    {
+        report.push(DiagnosticKind::Malformed, path, traf.offset, problem);
     }
 }
 
@@ -214,6 +277,29 @@ mod tests
         let findings = messages(&[moov(1024, 10), moof(1, 1, 0x1000)]);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].starts_with("moof/traf/trun: sample data ends at"), "{:?}", findings);
+    }
+
+    #[test]
+    fn test_fragment_groups_resolve_locally_or_through_the_track()
+    {
+        // A fragment with a local roll description (index 0x10001) and an sdtp entry per sample
+        let fragment = |index: u32, sdtp_samples: usize| {
+            let mfhd = isobmff_box(b"mfhd", &full_box_payload(0, 0, &fields(&[1])));
+            let tfhd = isobmff_box(b"tfhd", &full_box_payload(0, 0x02_0000, &fields(&[1])));
+            let trun = isobmff_box(b"trun", &full_box_payload(0, 0, &fields(&[2])));
+            let sgpd = isobmff_box(b"sgpd", &full_box_payload(1, 0, &[&b"roll"[..], &[0, 0, 0, 2, 0, 0, 0, 1, 0xFF, 0xFF]].concat()));
+            let sbgp = isobmff_box(b"sbgp", &full_box_payload(0, 0, &[&b"roll"[..], &fields(&[1, 2, index])].concat()));
+            let sdtp = isobmff_box(b"sdtp", &full_box_payload(0, 0, &vec![0x10; sdtp_samples]));
+            isobmff_box(b"moof", &[mfhd, isobmff_box(b"traf", &[tfhd, trun, sgpd, sbgp, sdtp].concat())].concat())
+        };
+        assert!(messages(&[fragment(0x1_0001, 2)]).is_empty(), "{:?}", messages(&[fragment(0x1_0001, 2)]));
+        // Without a moov, indexes into the track's descriptions cannot be checked
+        assert!(messages(&[fragment(1, 2)]).is_empty());
+        assert_eq!(messages(&[fragment(0x1_0002, 3)]), [
+            "moof/traf: sdtp describes 3 samples, but there are 2", "moof/traf: sbgp 'roll' refers to group description 65538, which does not exist"
+        ]);
+        // With a moov whose track has no roll descriptions, index 1 is reported
+        assert_eq!(messages(&[moov(1024, 10), fragment(1, 2)]), ["moof/traf: sbgp 'roll' refers to group description 1, which does not exist"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 families E (v3.11.0) and F (v3.12.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 families E (v3.11.0), F (v3.12.0) and G (v3.13.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -849,8 +849,16 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   `auxl`/`auxC`) and ffmpeg AVIF files. `idat` contents and grid
   descriptors are not decoded. 3.12.0 also fixes a resource exhaustion from
   step 12: `trun` (and `senc`) records without fields were allocated once per
-  declared sample, up to 2^32 times. Families G and H remain. Original step
-  text follows.
+  declared sample, up to 2^32 times. Family G done in 3.13.0: `sdtp`, `stdp`
+  and `padb` (sample count implied by their size), `stsh`, `subs` v0/v1,
+  `sbgp` v0/v1 and `sgpd` v0-v3 with decoded `roll`, `prol`, `rap `, `sync`,
+  `tele` and `seig` descriptions; version 0 and 2 descriptions of other types
+  cannot be delimited and stay opaque. Sample tables and track fragments
+  check these counts against `stsz` or the `trun` samples and resolve `sbgp`
+  indexes against their own `sgpd` (fragment-local above 0x10000) or the
+  track's. Compared with ffprobe on ffmpeg files (`sdtp` of AV1 and HEVC,
+  `roll` groups of AAC and Opus). Family H remains. Original step text
+  follows.
   **14 — Protected/item/advanced formats (coverage E–H).** Choose one family
   per work session, specify exact version support, and leave unrelated payloads
   explicitly opaque. Acceptance: family-specific fixtures and reference resolution

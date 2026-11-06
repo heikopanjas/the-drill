@@ -143,7 +143,10 @@ pub fn sample_isobmff_file() -> Vec<u8>
         isobmff_box(b"stts", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0x03, 0xE8])),
         isobmff_box(b"stsc", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
         isobmff_box(b"stsz", &full_box_payload(0, 0, &[0, 0, 0, 4, 0, 0, 0, 1])),
-        isobmff_box(b"stco", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 0]))
+        isobmff_box(b"stco", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 0])),
+        isobmff_box(b"sdtp", &full_box_payload(0, 0, &[0x20])),
+        isobmff_box(b"sgpd", &full_box_payload(1, 0, &[&b"roll"[..], &[0, 0, 0, 2, 0, 0, 0, 1, 0xFF, 0xFF]].concat())),
+        isobmff_box(b"sbgp", &full_box_payload(0, 0, &[&b"roll"[..], &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]].concat()))
     ]
     .concat();
 

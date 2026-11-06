@@ -63,26 +63,7 @@ impl IsobmffBox
     fn fmt_with_indent_and_options(&self, f: &mut fmt::Formatter<'_>, indent: usize, verbose: bool, show_dump: bool) -> fmt::Result
     {
         // Skip certain technical boxes unless verbose mode is enabled
-        if verbose == false &&
-            matches!(
-                self.box_type.as_bytes(),
-                b"mdat" |
-                    b"free" |
-                    b"stts" |
-                    b"stsc" |
-                    b"stsz" |
-                    b"stz2" |
-                    b"stco" |
-                    b"co64" |
-                    b"ctts" |
-                    b"stss" |
-                    b"trun" |
-                    b"tfra" |
-                    b"ssix" |
-                    b"senc" |
-                    b"saiz" |
-                    b"saio"
-            )
+        if verbose == false && VERBOSE_ONLY.contains(self.box_type.as_bytes())
         {
             return Ok(());
         }
@@ -168,6 +149,12 @@ impl IsobmffBox
         Ok(())
     }
 }
+
+/// Boxes shown only with `--verbose`: media data, padding and per-sample tables
+const VERBOSE_ONLY: &[[u8; 4]] = &[
+    *b"mdat", *b"free", *b"stts", *b"stsc", *b"stsz", *b"stz2", *b"stco", *b"co64", *b"ctts", *b"stss", *b"trun", *b"tfra", *b"ssix", *b"senc", *b"saiz", *b"saio",
+    *b"sdtp", *b"stdp", *b"padb", *b"stsh", *b"subs", *b"sbgp"
+];
 
 /// ISOBMFF (ISO Base Media File Format) dissector - unit struct
 pub struct IsobmffDissector;
@@ -538,6 +525,13 @@ impl IsobmffDissector
             | b"urn " => |data, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
             | b"chap" => |data, _, problems| ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
             | b"keys" => |data, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
+            | b"sdtp" => |data, _, problems| SampleDependencyBox::parse(data, problems).map(IsobmffContent::SampleDependency),
+            | b"stdp" => |data, _, problems| DegradationPriorityBox::parse(data, problems).map(IsobmffContent::DegradationPriority),
+            | b"padb" => |data, _, problems| PaddingBitsBox::parse(data, problems).map(IsobmffContent::PaddingBits),
+            | b"stsh" => |data, _, problems| ShadowSyncSampleBox::parse(data, problems).map(IsobmffContent::ShadowSyncSample),
+            | b"subs" => |data, _, problems| SubsampleInfoBox::parse(data, problems).map(IsobmffContent::SubsampleInfo),
+            | b"sbgp" => |data, _, problems| SampleToGroupBox::parse(data, problems).map(IsobmffContent::SampleToGroup),
+            | b"sgpd" => |data, _, problems| SampleGroupDescriptionBox::parse(data, problems).map(IsobmffContent::SampleGroupDescription),
             | b"pitm" => |data, _, problems| PrimaryItemBox::parse(data, problems).map(IsobmffContent::PrimaryItem),
             | b"infe" => |data, _, problems| ItemInfoEntryBox::parse(data, problems).map(IsobmffContent::ItemInfoEntry),
             | b"iloc" => |data, _, problems| ItemLocationBox::parse(data, problems).map(IsobmffContent::ItemLocation),
@@ -978,7 +972,7 @@ mod tests
 
         for expected in [
             "ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "dref", "url ", "stsd", "avc1", "avcC", "colr", "pasp", "btrt", "stts", "stsc", "stsz", "stco",
-            "meta", "data"
+            "sdtp", "sgpd", "sbgp", "meta", "data"
         ]
         {
             assert!(decoded.iter().any(|box_type| box_type == expected), "'{}' was not decoded; decoded: {:?}", expected, decoded);
@@ -1286,6 +1280,13 @@ mod tests
             ("ispe trailing", isobmff_box(b"ispe", &full_box_payload(0, 0, &[0; 9])), true, vec![Malformed]),
             ("irot reserved", isobmff_box(b"irot", &[0x10]), true, vec![Malformed]),
             ("xml invalid utf-8", isobmff_box(b"xml ", &full_box_payload(0, 0, b"\xFF")), true, vec![Malformed]),
+            ("sdtp version 1", isobmff_box(b"sdtp", &full_box_payload(1, 0, &[0])), false, vec![Unsupported]),
+            ("stdp odd byte", isobmff_box(b"stdp", &full_box_payload(0, 0, &[0, 1, 0])), true, vec![Malformed]),
+            ("padb truncated", isobmff_box(b"padb", &full_box_payload(0, 0, &[0, 0, 0, 3, 0x11])), false, vec![Malformed]),
+            ("stsh truncated", isobmff_box(b"stsh", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1])), false, vec![Malformed]),
+            ("subs version 2", isobmff_box(b"subs", &full_box_payload(2, 0, &[0; 4])), false, vec![Unsupported]),
+            ("sbgp truncated", isobmff_box(b"sbgp", &full_box_payload(0, 0, &[&b"roll"[..], &[0, 0, 0, 1]].concat())), false, vec![Malformed]),
+            ("sgpd bad length", isobmff_box(b"sgpd", &full_box_payload(1, 0, &[&b"roll"[..], &[0, 0, 0, 1, 0, 0, 0, 1, 0]].concat())), false, vec![Malformed]),
             ("mehd version 2", isobmff_box(b"mehd", &full_box_payload(2, 0, &[0; 8])), false, vec![Unsupported]),
             ("trex track 0", isobmff_box(b"trex", &full_box_payload(0, 0, &[&[0; 7][..], &[1], &[0; 12]].concat())), true, vec![Malformed]),
             ("mfhd sequence 0", isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0; 4])), true, vec![Malformed]),

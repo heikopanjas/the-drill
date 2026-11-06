@@ -4,7 +4,11 @@ use crate::{
     diagnostic::{DiagnosticKind, DissectReport, child_path},
     isobmff::{
         r#box::IsobmffBox,
-        content::{ChunkOffsetBox, CompositionOffsetBox, IsobmffContent, SampleDescriptionBox, SampleSizeBox, SampleToChunkBox, SyncSampleBox, TimeToSampleBox}
+        boxes::sample_group::FRAGMENT_LOCAL_INDEX_BASE,
+        content::{
+            ChunkOffsetBox, CompositionOffsetBox, DegradationPriorityBox, IsobmffContent, PaddingBitsBox, SampleDependencyBox, SampleDescriptionBox,
+            SampleGroupDescriptionBox, SampleSizeBox, SampleToChunkBox, SampleToGroupBox, ShadowSyncSampleBox, SubsampleInfoBox, SyncSampleBox, TimeToSampleBox
+        }
     }
 };
 
@@ -40,7 +44,96 @@ struct SampleTables<'a>
     chunks:        Option<&'a SampleToChunkBox>,
     sizes:         Option<&'a SampleSizeBox>,
     chunk_offsets: Option<&'a ChunkOffsetBox>,
-    sync_samples:  Option<&'a SyncSampleBox>
+    sync_samples:  Option<&'a SyncSampleBox>,
+    /// Per-sample tables, sample groups and subsample information
+    extras:        SampleExtras<'a>
+}
+
+/// Tables beyond the core sample tables, shared by sample tables and track fragments
+#[derive(Default)]
+pub struct SampleExtras<'a>
+{
+    pub dependencies: Option<&'a SampleDependencyBox>,
+    pub priorities:   Option<&'a DegradationPriorityBox>,
+    pub padding:      Option<&'a PaddingBitsBox>,
+    pub shadow_syncs: Option<&'a ShadowSyncSampleBox>,
+    pub subsamples:   Option<&'a SubsampleInfoBox>,
+    pub groups:       Vec<&'a SampleToGroupBox>,
+    pub descriptions: Vec<&'a SampleGroupDescriptionBox>
+}
+
+impl<'a> SampleExtras<'a>
+{
+    /// Records `content` if it is one of the extra tables
+    pub fn collect(&mut self, content: &'a IsobmffContent)
+    {
+        match content
+        {
+            | IsobmffContent::SampleDependency(table) => self.dependencies = Some(table),
+            | IsobmffContent::DegradationPriority(table) => self.priorities = Some(table),
+            | IsobmffContent::PaddingBits(table) => self.padding = Some(table),
+            | IsobmffContent::ShadowSyncSample(table) => self.shadow_syncs = Some(table),
+            | IsobmffContent::SubsampleInfo(table) => self.subsamples = Some(table),
+            | IsobmffContent::SampleToGroup(table) => self.groups.push(table),
+            | IsobmffContent::SampleGroupDescription(table) => self.descriptions.push(table),
+            | _ =>
+            {}
+        }
+    }
+
+    /// Returns the problems of these tables for `sample_count` samples
+    ///
+    /// Group indexes up to 0x10000 refer to `global` descriptions (the sample table's own in `stbl`, the track's in a
+    /// fragment), and are not checked when those are unknown; a track fragment (`fragment`) refers to its own
+    /// descriptions with indexes above 0x10000.
+    pub fn problems(&self, sample_count: u64, global: Option<&[&SampleGroupDescriptionBox]>, fragment: bool) -> Vec<String>
+    {
+        let mut problems = Vec::new();
+        let counted = [
+            ("sdtp", self.dependencies.map(|table| table.samples.len())),
+            ("stdp", self.priorities.map(|table| table.priorities.len())),
+            ("padb", self.padding.map(|table| table.padding_bits.len()))
+        ];
+        for (name, count) in counted.into_iter().filter_map(|(name, count)| count.map(|count| (name, count as u64)))
+        {
+            if count != sample_count
+            {
+                problems.push(format!("{} describes {} samples, but there are {}", name, count, sample_count));
+            }
+        }
+        if let Some(stsh) = self.shadow_syncs &&
+            let Some(&(shadowed, sync)) = stsh.entries.iter().find(|(shadowed, sync)| u64::from(*shadowed) > sample_count || u64::from(*sync) > sample_count)
+        {
+            problems.push(format!("stsh pairs samples {} and {}, but there are only {} samples", shadowed, sync, sample_count));
+        }
+        if let Some(subs) = self.subsamples &&
+            subs.last_sample() > sample_count
+        {
+            problems.push(format!("subs refers to sample {}, but there are only {} samples", subs.last_sample(), sample_count));
+        }
+        for sbgp in &self.groups
+        {
+            if sbgp.total_samples() > sample_count
+            {
+                problems.push(format!("sbgp '{}' covers {} samples, but there are only {}", sbgp.grouping_type, sbgp.total_samples(), sample_count));
+            }
+            let count_of = |descriptions: &[&SampleGroupDescriptionBox]| {
+                descriptions.iter().find(|sgpd| sgpd.grouping_type == sbgp.grouping_type).map_or(0, |sgpd| sgpd.entry_count)
+            };
+            let (local, global) = (count_of(&self.descriptions), global.map(count_of));
+            let invalid = sbgp.runs.iter().map(|run| run.group_description_index).find(|&index| match index
+            {
+                | 0 => false,
+                | index if index > FRAGMENT_LOCAL_INDEX_BASE => fragment == false || index - FRAGMENT_LOCAL_INDEX_BASE > local,
+                | index => global.is_some_and(|global| index > global)
+            });
+            if let Some(index) = invalid
+            {
+                problems.push(format!("sbgp '{}' refers to group description {}, which does not exist", sbgp.grouping_type, index));
+            }
+        }
+        problems
+    }
 }
 
 impl<'a> SampleTables<'a>
@@ -60,7 +153,8 @@ impl<'a> SampleTables<'a>
                 | Some(IsobmffContent::SampleSize(table)) => tables.sizes = Some(table),
                 | Some(IsobmffContent::ChunkOffset(table)) => tables.chunk_offsets = Some(table),
                 | Some(IsobmffContent::SyncSample(table)) => tables.sync_samples = Some(table),
-                | _ =>
+                | Some(content) => tables.extras.collect(content),
+                | None =>
                 {}
             }
         }
@@ -75,6 +169,10 @@ impl<'a> SampleTables<'a>
         if let Some(sizes) = self.sizes
         {
             let sample_count = u64::from(sizes.sample_count);
+            for problem in self.extras.problems(sample_count, Some(&self.extras.descriptions), false)
+            {
+                malformed(problem);
+            }
             if let Some(durations) = self.durations &&
                 durations.total_samples() != sample_count
             {
@@ -190,6 +288,25 @@ mod tests
         assert_eq!(messages(&with(2, table(b"stsc", 0, 1, &[1, 3, 1]))), ["stbl: stsc assigns 6 samples to 2 chunks, but the sample size table declares 4"]);
         assert_eq!(messages(&with(2, table(b"stsc", 0, 2, &[1, 2, 1, 5, 2, 1]))), ["stbl: stsc refers to chunk 5, but only 2 chunk offsets exist"]);
         assert_eq!(messages(&with(2, table(b"stsc", 0, 1, &[1, 2, 2]))), ["stbl: stsc refers to sample description 2, but stsd holds 1"]);
+    }
+
+    #[test]
+    fn test_sample_groups_and_per_sample_tables_are_checked()
+    {
+        let sgpd = isobmff_box(b"sgpd", &full_box_payload(1, 0, &[&b"roll"[..], &[0, 0, 0, 2, 0, 0, 0, 1, 0xFF, 0xFF]].concat()));
+        let sbgp = |count: u8, index: u8| isobmff_box(b"sbgp", &full_box_payload(0, 0, &[&b"roll"[..], &[0, 0, 0, 1, 0, 0, 0, count, 0, 0, 0, index]].concat()));
+        let sdtp = |samples: usize| isobmff_box(b"sdtp", &full_box_payload(0, 0, &vec![0x10; samples]));
+
+        let mut tables = consistent_tables();
+        tables.extend([sgpd.clone(), sbgp(4, 1), sdtp(4)]);
+        assert!(messages(&tables).is_empty(), "{:?}", messages(&tables));
+
+        let mut tables = consistent_tables();
+        tables.extend([sgpd, sbgp(5, 2), sdtp(3)]);
+        assert_eq!(messages(&tables), [
+            "stbl: sdtp describes 3 samples, but there are 4", "stbl: sbgp 'roll' covers 5 samples, but there are only 4",
+            "stbl: sbgp 'roll' refers to group description 2, which does not exist"
+        ]);
     }
 
     #[test]

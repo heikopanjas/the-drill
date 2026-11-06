@@ -56,9 +56,12 @@ pub mod boxes
     pub mod protection;
     pub mod sample_description;
     pub mod sample_encryption;
+    pub mod sample_group;
+    pub mod sample_properties;
     pub mod sample_size;
     pub mod sample_to_chunk;
     pub mod segment_index;
+    pub mod subsample_info;
     pub mod sync_sample;
     pub mod time_to_sample;
     pub mod track_fragment;

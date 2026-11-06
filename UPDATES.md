@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.13.0, advanced sample tables and sample groups, 17:47 CET)
+
+- added typed decoders for sdtp, stdp and padb (whose sample count follows from their size), stsh, subs, sbgp and sgpd; roll, prol, rap, sync, tele and seig group descriptions are decoded, and version 0 or 2 descriptions of other types stay opaque because their length is not stored
+- sample tables and track fragments check these tables against their sample count and resolve sbgp group indexes against the sample table's own sgpd, the fragment's own sgpd (indexes above 0x10000) or the track's sgpd
+- the boxes shown only with --verbose are now one constant list in the dissector
+- rationale: step 14 family g of the review fix plan; compared with ffprobe on ffmpeg files; family h remains
+- version bump: 3.12.0 to 3.13.0 (MINOR - new decoded output and checks)
+
 ### 2026-11-06 (v3.12.0, item metadata boxes, 17:27 CET)
 
 - added typed decoders for pitm, infe (versions 0 to 3), iloc (versions 0 to 2, field widths validated), iref (with its version-dependent reference boxes), ipma, ispe, pixi, irot, imir, auxC, xml and bxml; iinf is a container with a decoded prefix, iprp and ipco are containers

@@ -153,7 +153,7 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/sync_sample.rs` - SyncSampleBox (stss)
   - `src/isobmff/boxes/edit_list.rs` - EditListBox (elst, versions 0 and 1)
   - `src/isobmff/table.rs` - Shared table reading (entry count checked against the payload before allocation) and entry display
-  - `src/isobmff/track_check.rs` - Consistency pass over each `stbl` after the walk
+  - `src/isobmff/track_check.rs` - Consistency pass over each `stbl` after the walk; `SampleExtras` checks per-sample tables and sample groups for both sample tables and track fragments
   - `src/isobmff/protection_check.rs` - Common Encryption pass: decodes `senc` records with the IV size of the track's `tenc` (re-reading the payload from the source) and checks `senc`, `saiz` and `saio` against the samples
   - `src/isobmff/boxes/protection.rs` - OriginalFormatBox (frma), SchemeTypeBox (schm), TrackEncryptionBox (tenc), ProtectionSystemHeaderBox (pssh)
   - `src/isobmff/boxes/sample_encryption.rs` - SampleEncryptionBox (senc), SampleAuxInfoSizesBox (saiz), SampleAuxInfoOffsetsBox (saio)
@@ -163,6 +163,9 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/item_reference.rs` - ItemReferenceBox (iref with its reference boxes)
   - `src/isobmff/boxes/item_properties.rs` - ItemPropertyAssociationBox (ipma) and the properties ispe, pixi, irot, imir, auxC
   - `src/isobmff/boxes/xml_metadata.rs` - XmlBox (xml in UTF-8 or UTF-16, bxml)
+  - `src/isobmff/boxes/sample_properties.rs` - SampleDependencyBox (sdtp), DegradationPriorityBox (stdp), PaddingBitsBox (padb), ShadowSyncSampleBox (stsh)
+  - `src/isobmff/boxes/sample_group.rs` - SampleToGroupBox (sbgp), SampleGroupDescriptionBox (sgpd) and the decoded group descriptions
+  - `src/isobmff/boxes/subsample_info.rs` - SubsampleInfoBox (subs)
   - `src/isobmff/fragment_check.rs` - Consistency pass over movie fragments: default resolution through trex, tfhd and trun, sequence numbers, mfro size, sample data extent
   - `src/isobmff/boxes/movie_extends.rs` - MovieExtendsHeaderBox (mehd), TrackExtendsBox (trex)
   - `src/isobmff/boxes/track_fragment.rs` - MovieFragmentHeaderBox (mfhd), TrackFragmentHeaderBox (tfhd), TrackFragmentDecodeTimeBox (tfdt), TrackRunBox (trun)
@@ -197,7 +200,7 @@ See skill: `git-workflow`
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with typed frame decoders and UTF-16 text support. ID3v2.3 undoes unsynchronisation for the whole tag; ID3v2.4 frame sizes count on-disk bytes, so its tag-level and frame-level unsynchronisation are undone per frame. Frame format additions are removed before decoding, compressed or encrypted frames stay opaque, and unknown but well-formed frame IDs are kept
-- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, children of `stsd` are sample entries whose layout follows the track handler (`TrackContext` in the walker scope), and `dref`/`ipro`/`meta`/`iinf`/`stsd`/sample entry prefixes are decoded before their children. 76 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, children of `stsd` are sample entries whose layout follows the track handler (`TrackContext` in the walker scope), and `dref`/`ipro`/`meta`/`iinf`/`stsd`/sample entry prefixes are decoded before their children. 83 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
