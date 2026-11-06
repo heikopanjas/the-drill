@@ -13,6 +13,7 @@ pub mod fields;
 pub mod fourcc;
 pub mod fragment_check;
 pub mod itunes_metadata;
+pub mod protection_check;
 pub mod sample_entry;
 pub mod table;
 pub mod track_check;
@@ -47,7 +48,9 @@ pub mod boxes
     pub mod movie_header;
     pub mod opus_specific;
     pub mod producer_reference_time;
+    pub mod protection;
     pub mod sample_description;
+    pub mod sample_encryption;
     pub mod sample_size;
     pub mod sample_to_chunk;
     pub mod segment_index;

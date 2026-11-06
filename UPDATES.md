@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.11.0, common encryption boxes, 16:43 CET)
+
+- added typed decoders for frma, schm, tenc (versions 0 and 1 with pattern and constant iv), pssh (versions 0 and 1 with key ids and well-known system names), senc, saiz and saio
+- added src/isobmff/protection_check.rs: senc records are decoded after the walk with the per-sample iv size of their track's tenc, then the senc sample count and subsample totals, the saiz sizes and a single saio offset are checked against the samples
+- rationale: step 14 family e of the review fix plan; families f (items), g (advanced tables) and h (references and legacy formats) remain, one per session
+- verified on ffmpeg cenc-aes-ctr output; the check reports a defect in ffmpeg 9.0.2 fragmented output, where the audio senc and saiz of later fragments also hold the earlier fragments' samples and ffmpeg itself decrypts those samples wrongly
+- version bump: 3.10.0 to 3.11.0 (MINOR - new decoded output and checks)
+
 ### 2026-11-06 (v3.10.0, sample entries and codec configuration, 16:32 CET)
 
 - fixed f16: `stsd` is a container; its sample entries take the visual or audio layout from the track handler (`vide`, `soun`), with format codes only as a fallback, and their configuration boxes are walked as children; audio entries support the iso v0/v1 and quicktime v0/v1/v2 layouts, including the quicktime `wave` extension

@@ -30,6 +30,13 @@ impl FullBoxHeader
     }
 }
 
+/// Formats a 16-byte UUID in the canonical 8-4-4-4-12 hexadecimal form
+pub fn format_uuid(bytes: &[u8; 16]) -> String
+{
+    let hex: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
+    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+}
+
 /// Reads a field that is 64 bits wide in version 1 boxes and 32 bits wide otherwise
 ///
 /// # Errors

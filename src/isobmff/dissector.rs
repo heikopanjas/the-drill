@@ -17,8 +17,10 @@ use crate::{
         r#box::IsobmffBox,
         container::{ContainerKind, MAX_PREFIX_LEN},
         content::*,
+        fields::format_uuid,
         fourcc::FourCc,
         fragment_check::check_fragments,
+        protection_check::check_protection,
         sample_entry::sample_entry_kind,
         track_check::check_tracks
     },
@@ -63,7 +65,22 @@ impl IsobmffBox
         if verbose == false &&
             matches!(
                 self.box_type.as_bytes(),
-                b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stz2" | b"stco" | b"co64" | b"ctts" | b"stss" | b"trun" | b"tfra" | b"ssix"
+                b"mdat" |
+                    b"free" |
+                    b"stts" |
+                    b"stsc" |
+                    b"stsz" |
+                    b"stz2" |
+                    b"stco" |
+                    b"co64" |
+                    b"ctts" |
+                    b"stss" |
+                    b"trun" |
+                    b"tfra" |
+                    b"ssix" |
+                    b"senc" |
+                    b"saiz" |
+                    b"saio"
             )
         {
             return Ok(());
@@ -402,7 +419,7 @@ impl IsobmffDissector
     /// # Errors
     ///
     /// Returns an error if seeking or reading fails
-    fn read_bytes(file: &mut dyn ReadSeek, offset: u64, len: u64) -> Result<Vec<u8>>
+    pub(crate) fn read_bytes(file: &mut dyn ReadSeek, offset: u64, len: u64) -> Result<Vec<u8>>
     {
         let mut bytes = vec![0u8; len as usize];
         file.seek(SeekFrom::Start(offset))?;
@@ -520,6 +537,13 @@ impl IsobmffDissector
             | b"urn " => |data, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
             | b"chap" => |data, _, problems| ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
             | b"keys" => |data, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
+            | b"frma" => |data, _, problems| OriginalFormatBox::parse(data, problems).map(IsobmffContent::OriginalFormat),
+            | b"schm" => |data, _, problems| SchemeTypeBox::parse(data, problems).map(IsobmffContent::SchemeType),
+            | b"tenc" => |data, _, problems| TrackEncryptionBox::parse(data, problems).map(IsobmffContent::TrackEncryption),
+            | b"pssh" => |data, _, problems| ProtectionSystemHeaderBox::parse(data, problems).map(IsobmffContent::ProtectionSystemHeader),
+            | b"senc" => |data, _, problems| SampleEncryptionBox::parse(data, problems).map(IsobmffContent::SampleEncryption),
+            | b"saiz" => |data, _, problems| SampleAuxInfoSizesBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoSizes),
+            | b"saio" => |data, _, problems| SampleAuxInfoOffsetsBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoOffsets),
             | b"mehd" => |data, _, problems| MovieExtendsHeaderBox::parse(data, problems).map(IsobmffContent::MovieExtendsHeader),
             | b"trex" => |data, _, problems| TrackExtendsBox::parse(data, problems).map(IsobmffContent::TrackExtends),
             | b"mfhd" => |data, _, problems| MovieFragmentHeaderBox::parse(data, problems).map(IsobmffContent::MovieFragmentHeader),
@@ -619,13 +643,6 @@ struct TrackContext
     stsd_version: u8
 }
 
-/// Formats a 16-byte UUID in the canonical 8-4-4-4-12 hexadecimal form
-fn format_uuid(bytes: &[u8; 16]) -> String
-{
-    let hex: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
-    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
-}
-
 /// Writes the header and box structure sections of a dissected ISOBMFF file selected by `options`
 ///
 /// # Errors
@@ -671,7 +688,8 @@ impl MediaDissector for IsobmffDissector
     fn dissect(&self, source: &mut dyn ReadSeek, options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>
     {
         let file_size = source_len(source)?;
-        let boxes = Self::walk(source, file_size, options.show_dump, session).context("Failed to read ISOBMFF boxes")?;
+        let mut boxes = Self::walk(source, file_size, options.show_dump, session).context("Failed to read ISOBMFF boxes")?;
+        check_protection(&mut boxes, source, session).context("Failed to read sample encryption records")?;
         check_tracks(&boxes, file_size, &mut session.report);
         check_fragments(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
@@ -1238,6 +1256,13 @@ mod tests
             ("mdcv truncated", isobmff_box(b"mdcv", &[0; 23]), false, vec![Malformed]),
             ("clli valid", isobmff_box(b"clli", &[0, 1, 0, 1]), true, vec![]),
             ("stsd version 2", isobmff_box(b"stsd", &full_box_payload(2, 0, &[0; 4])), false, vec![Unsupported]),
+            ("frma truncated", isobmff_box(b"frma", b"av"), false, vec![Malformed]),
+            ("schm version 1", isobmff_box(b"schm", &full_box_payload(1, 0, &[0; 8])), false, vec![Unsupported]),
+            ("tenc bad iv size", isobmff_box(b"tenc", &full_box_payload(0, 0, &[&[0, 0, 1, 4][..], &[0; 16]].concat())), true, vec![Malformed]),
+            ("pssh data truncated", isobmff_box(b"pssh", &full_box_payload(0, 0, &[&[0; 16][..], &[0, 0, 0, 9]].concat())), false, vec![Malformed]),
+            ("senc undefined flags", isobmff_box(b"senc", &full_box_payload(0, 1, &[0; 4])), true, vec![Malformed]),
+            ("saiz sizes missing", isobmff_box(b"saiz", &full_box_payload(0, 0, &[0, 0, 0, 0, 2])), false, vec![Malformed]),
+            ("saio version 2", isobmff_box(b"saio", &full_box_payload(2, 0, &[0; 4])), false, vec![Unsupported]),
             ("mehd version 2", isobmff_box(b"mehd", &full_box_payload(2, 0, &[0; 8])), false, vec![Unsupported]),
             ("trex track 0", isobmff_box(b"trex", &full_box_payload(0, 0, &[&[0; 7][..], &[1], &[0; 12]].concat())), true, vec![Malformed]),
             ("mfhd sequence 0", isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0; 4])), true, vec![Malformed]),

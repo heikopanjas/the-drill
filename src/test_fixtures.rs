@@ -104,15 +104,22 @@ pub fn ctoc_payload(sub_frames: &[u8]) -> Vec<u8>
     payload
 }
 
-/// Builds a small but complete progressive ISOBMFF file covering every box with a typed decoder
-pub fn sample_isobmff_file() -> Vec<u8>
+/// Builds the 80 version 0 `tkhd` fields after the FullBox header, with an identity matrix
+pub fn tkhd_fields(track_id: u32) -> Vec<u8>
 {
     let mut tkhd = vec![0u8; 80];
-    tkhd[8..12].copy_from_slice(&1u32.to_be_bytes());
+    tkhd[8..12].copy_from_slice(&track_id.to_be_bytes());
     for (index, value) in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000].iter().enumerate()
     {
         tkhd[36 + index * 4..40 + index * 4].copy_from_slice(&value.to_be_bytes());
     }
+    tkhd
+}
+
+/// Builds a small but complete progressive ISOBMFF file covering every box with a typed decoder
+pub fn sample_isobmff_file() -> Vec<u8>
+{
+    let tkhd = tkhd_fields(1);
     let mut mvhd = vec![0u8; 96];
     mvhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
     mvhd[92..96].copy_from_slice(&2u32.to_be_bytes());
@@ -182,6 +189,46 @@ pub fn sample_fragmented_file() -> Vec<u8>
     let tfra = isobmff_box(b"tfra", &full_box_payload(0, 0, &[fields(&[1, 0, 1, 0, moof_offset]), vec![1, 1, 1]].concat()));
     let mfra = isobmff_box(b"mfra", &[tfra, isobmff_box(b"mfro", &full_box_payload(0, 0, &fields(&[59])))].concat());
     [head, moof, mdat, mfra].concat()
+}
+
+/// Builds a fragmented file with one Common Encryption (`cenc`) video track and one fragment of two 10-byte samples
+///
+/// Each sample has an 8-byte IV and one subsample covering `subsample_bytes`; the `saio` offset points `saio_shift`
+/// bytes past the first `senc` record.
+pub fn sample_protected_fragment(subsample_bytes: u16, saio_shift: u32) -> Vec<u8>
+{
+    let fields = |values: &[u32]| -> Vec<u8> { values.iter().flat_map(|value| value.to_be_bytes()).collect() };
+
+    let tenc = isobmff_box(b"tenc", &full_box_payload(0, 0, &[&[0, 0, 1, 8][..], &[0x11; 16]].concat()));
+    let schm = isobmff_box(b"schm", &full_box_payload(0, 0, &[&b"cenc"[..], &[0, 1, 0, 0]].concat()));
+    let sinf = isobmff_box(b"sinf", &[isobmff_box(b"frma", b"avc1"), schm, isobmff_box(b"schi", &tenc)].concat());
+    let stsd = isobmff_box(b"stsd", &full_box_payload(0, 0, &[&1u32.to_be_bytes()[..], &visual_sample_entry(b"encv", &sinf)].concat()));
+    let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"vide", &[0; 12], b"\0"].concat()));
+    let mdia = isobmff_box(b"mdia", &[hdlr, isobmff_box(b"minf", &isobmff_box(b"stbl", &stsd))].concat());
+    let trak = isobmff_box(b"trak", &[isobmff_box(b"tkhd", &full_box_payload(0, 3, &tkhd_fields(1))), mdia].concat());
+    let trex = isobmff_box(b"trex", &full_box_payload(0, 0, &fields(&[1, 1, 1000, 10, 0])));
+    let pssh = isobmff_box(
+        b"pssh",
+        &full_box_payload(0, 0, &[&[0x10, 0x77, 0xEF, 0xEC, 0xC0, 0xB2, 0x4D, 0x02, 0xAC, 0xE3, 0x3C, 0x1E, 0x52, 0xE2, 0xFB, 0x4B][..], &[0, 0, 0, 0]].concat())
+    );
+    let moov = isobmff_box(b"moov", &[trak, isobmff_box(b"mvex", &trex), pssh].concat());
+
+    // One subsample per sample: 2 clear bytes, the rest protected
+    let record = [&[0xAA; 8][..], &[0, 1, 0, 2], &(u32::from(subsample_bytes) - 2).to_be_bytes()].concat();
+    let senc = isobmff_box(b"senc", &full_box_payload(0, 2, &[&2u32.to_be_bytes()[..], &record, &record].concat()));
+    let saiz = isobmff_box(b"saiz", &full_box_payload(0, 0, &[16, 0, 0, 0, 2]));
+    let mfhd = isobmff_box(b"mfhd", &full_box_payload(0, 0, &fields(&[1])));
+    let tfhd = isobmff_box(b"tfhd", &full_box_payload(0, 0x02_0000, &fields(&[1])));
+    let trun_len = 8 + 12;
+    let saio_len = 8 + 12;
+    let traf_len = 8 + tfhd.len() + trun_len + saiz.len() + saio_len + senc.len();
+    let moof_len = 8 + mfhd.len() + traf_len;
+    // The senc records follow the moof, mfhd and traf headers, the other traf children, and the senc header fields
+    let records = 8 + mfhd.len() + 8 + tfhd.len() + trun_len + saiz.len() + saio_len + 16;
+    let trun = isobmff_box(b"trun", &full_box_payload(0, 1, &fields(&[2, moof_len as u32 + 8])));
+    let saio = isobmff_box(b"saio", &full_box_payload(0, 0, &fields(&[1, records as u32 + saio_shift])));
+    let moof = isobmff_box(b"moof", &[mfhd, isobmff_box(b"traf", &[tfhd, trun, saiz, saio, senc].concat())].concat());
+    [ftyp(), moov, moof, isobmff_box(b"mdat", &[0; 20])].concat()
 }
 
 /// Builds an ID3v2 tag of the given version covering every frame type with a typed decoder
