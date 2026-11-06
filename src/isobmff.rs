@@ -6,8 +6,10 @@
 
 // Core types and dissector
 pub mod r#box;
+pub mod container;
 pub mod content;
 pub mod dissector;
+pub mod fourcc;
 pub mod itunes_metadata;
 
 // Box type implementations
@@ -18,8 +20,10 @@ pub mod boxes
     pub mod edit_list;
     pub mod file_type;
     pub mod handler;
+    pub mod item_protection;
     pub mod media_header;
     pub mod media_info_header;
+    pub mod meta;
     pub mod metadata_keys;
     pub mod movie_header;
     pub mod sample_table;

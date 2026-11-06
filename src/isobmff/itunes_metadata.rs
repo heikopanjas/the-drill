@@ -2,7 +2,7 @@ use std::fmt;
 
 use anyhow::anyhow;
 
-use crate::Result;
+use crate::{Result, isobmff::fourcc::FourCc};
 
 /// iTunes metadata data type
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,7 +93,7 @@ pub struct ItunesMetadata
 impl ItunesMetadata
 {
     /// Parse iTunes metadata from a 'data' box
-    pub fn parse(box_type: &str, data: &[u8]) -> Result<Self>
+    pub fn parse(box_type: &FourCc, data: &[u8]) -> Result<Self>
     {
         // iTunes data box structure:
         // - Version (1 byte)
@@ -118,12 +118,12 @@ impl ItunesMetadata
             | ItunesDataType::Implicit =>
             {
                 // Special handling for track and disk numbers with implicit type
-                if (box_type == "trkn" || box_type == "disk") && payload.len() >= 6
+                if (*box_type == b"trkn" || *box_type == b"disk") && payload.len() >= 6
                 {
                     let number = u16::from_be_bytes([payload[2], payload[3]]);
                     let total = u16::from_be_bytes([payload[4], payload[5]]);
 
-                    if box_type == "trkn"
+                    if *box_type == b"trkn"
                     {
                         return Ok(ItunesMetadata { data_type, content: ItunesContent::TrackNumber { track: number, total_tracks: total } });
                     }
@@ -166,12 +166,12 @@ impl ItunesMetadata
             | ItunesDataType::UnsignedInt =>
             {
                 // Special handling for track and disk numbers
-                if (box_type == "trkn" || box_type == "disk") && payload.len() >= 6
+                if (*box_type == b"trkn" || *box_type == b"disk") && payload.len() >= 6
                 {
                     let number = u16::from_be_bytes([payload[2], payload[3]]);
                     let total = u16::from_be_bytes([payload[4], payload[5]]);
 
-                    if box_type == "trkn"
+                    if *box_type == b"trkn"
                     {
                         return Ok(ItunesMetadata { data_type, content: ItunesContent::TrackNumber { track: number, total_tracks: total } });
                     }

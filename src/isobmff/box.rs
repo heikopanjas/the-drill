@@ -1,15 +1,18 @@
-use crate::isobmff::{content::IsobmffContent, itunes_metadata::ItunesMetadata};
+use crate::isobmff::{content::IsobmffContent, fourcc::FourCc, itunes_metadata::ItunesMetadata};
 
 /// Represents an ISOBMFF box (also called "atom")
 #[derive(Debug, Clone)]
 pub struct IsobmffBox
 {
     pub offset:         u64,
-    pub box_type:       String,
+    pub box_type:       FourCc,
+    /// 16-byte extended type of `uuid` boxes, part of the header
+    pub user_type:      Option<[u8; 16]>,
     pub size:           u64,
     pub header_size:    u64,
     pub is_container:   bool,
     pub children:       Vec<IsobmffBox>,
+    /// Payload of leaf boxes, or the prefix before the first child of containers that have one
     pub data:           Vec<u8>,
     pub itunes_content: Option<ItunesMetadata>,
     pub content:        Option<IsobmffContent>
@@ -17,12 +20,21 @@ pub struct IsobmffBox
 
 impl IsobmffBox
 {
-    /// Create a new ISOBMFF box
-    pub fn new(offset: u64, box_type: String, size: u64, header_size: u64) -> Self
+    /// Create a new leaf ISOBMFF box without payload
+    pub fn new(offset: u64, box_type: FourCc, user_type: Option<[u8; 16]>, size: u64, header_size: u64) -> Self
     {
-        let is_container = is_container_type(&box_type);
-
-        Self { offset, box_type, size, header_size, is_container, children: Vec::new(), data: Vec::new(), itunes_content: None, content: None }
+        Self {
+            offset,
+            box_type,
+            user_type,
+            size,
+            header_size,
+            is_container: false,
+            children: Vec::new(),
+            data: Vec::new(),
+            itunes_content: None,
+            content: None
+        }
     }
 
     /// Get human-readable description of box type
@@ -38,360 +50,281 @@ impl IsobmffBox
     }
 }
 
-/// Check if a box type is a container
-pub fn is_container_type(box_type: &str) -> bool
-{
-    // Standard containers
-    if matches!(
-        box_type,
-        "moov" |
-            "trak" |
-            "edts" |
-            "mdia" |
-            "minf" |
-            "dinf" |
-            "dref" |
-            "stbl" |
-            "mvex" |
-            "moof" |
-            "traf" |
-            "mfra" |
-            "meta" |
-            "ipro" |
-            "sinf" |
-            "rinf" |
-            "udta" |
-            "tref" |
-            "ilst" |
-            "trgr" |
-            "grpl" |
-            "schi"
-    )
-    {
-        return true;
-    }
-
-    // iTunes metadata boxes are also containers (contain 'data' child)
-    box_type.starts_with('©') ||
-        matches!(
-            box_type,
-            "trkn" |
-                "disk" |
-                "tmpo" |
-                "covr" |
-                "aART" |
-                "----" |
-                "gnre" |
-                "hdvd" |
-                "pgap" |
-                "pcst" |
-                "cpil" |
-                "rtng" |
-                "stik" |
-                "tven" |
-                "tves" |
-                "tvnn" |
-                "tvsh" |
-                "tvsn" |
-                "apID" |
-                "akID" |
-                "atID" |
-                "cnID" |
-                "geID" |
-                "plID" |
-                "sfID" |
-                "soaa" |
-                "soal" |
-                "soar" |
-                "soco" |
-                "sonm" |
-                "sosn" |
-                "xid " |
-                "keyw" |
-                "catg" |
-                "purl" |
-                "egid" |
-                "desc" |
-                "ldes" |
-                "sdes"
-        )
-}
-
 /// Get human-readable description for box types
-pub fn get_box_description(box_type: &str) -> &'static str
+pub fn get_box_description(box_type: &FourCc) -> &'static str
 {
-    match box_type
+    match box_type.as_bytes()
     {
         // File-level boxes
-        | "ftyp" => "File Type and Compatibility",
-        | "moov" => "Movie Metadata Container",
-        | "mdat" => "Media Data",
-        | "free" => "Free Space",
-        | "skip" => "Free Space",
-        | "moof" => "Movie Fragment",
-        | "mfra" => "Movie Fragment Random Access",
-        | "meta" => "Metadata Container",
-        | "pdin" => "Progressive Download Information",
-        | "styp" => "Segment Type",
-        | "sidx" => "Segment Index",
+        | b"ftyp" => "File Type and Compatibility",
+        | b"moov" => "Movie Metadata Container",
+        | b"mdat" => "Media Data",
+        | b"free" => "Free Space",
+        | b"skip" => "Free Space",
+        | b"moof" => "Movie Fragment",
+        | b"mfra" => "Movie Fragment Random Access",
+        | b"meta" => "Metadata Container",
+        | b"pdin" => "Progressive Download Information",
+        | b"styp" => "Segment Type",
+        | b"sidx" => "Segment Index",
 
         // Movie box children
-        | "mvhd" => "Movie Header",
-        | "trak" => "Track Container",
-        | "mvex" => "Movie Extends",
-        | "udta" => "User Data",
-        | "iods" => "Initial Object Descriptor",
+        | b"mvhd" => "Movie Header",
+        | b"trak" => "Track Container",
+        | b"mvex" => "Movie Extends",
+        | b"udta" => "User Data",
+        | b"iods" => "Initial Object Descriptor",
 
         // Track box children
-        | "tkhd" => "Track Header",
-        | "tref" => "Track Reference",
-        | "edts" => "Edit List Container",
-        | "mdia" => "Media Container",
+        | b"tkhd" => "Track Header",
+        | b"tref" => "Track Reference",
+        | b"edts" => "Edit List Container",
+        | b"mdia" => "Media Container",
 
         // Track reference box children
-        | "chap" => "Chapter Track Reference",
-        | "tmcd" => "Timecode Track Reference",
-        | "sync" => "Sync Track Reference",
-        | "scpt" => "Script Track Reference",
-        | "ssrc" => "Non-Primary Source",
-        | "cdsc" => "Content Description Track Reference",
+        | b"chap" => "Chapter Track Reference",
+        | b"tmcd" => "Timecode Track Reference",
+        | b"sync" => "Sync Track Reference",
+        | b"scpt" => "Script Track Reference",
+        | b"ssrc" => "Non-Primary Source",
+        | b"cdsc" => "Content Description Track Reference",
 
         // Edit box children
-        | "elst" => "Edit List",
+        | b"elst" => "Edit List",
 
         // Media box children
-        | "mdhd" => "Media Header",
-        | "hdlr" => "Handler Reference",
-        | "minf" => "Media Information",
+        | b"mdhd" => "Media Header",
+        | b"hdlr" => "Handler Reference",
+        | b"minf" => "Media Information",
 
         // Media information box children
-        | "vmhd" => "Video Media Header",
-        | "smhd" => "Sound Media Header",
-        | "hmhd" => "Hint Media Header",
-        | "nmhd" => "Null Media Header",
-        | "dinf" => "Data Information",
-        | "stbl" => "Sample Table",
+        | b"vmhd" => "Video Media Header",
+        | b"smhd" => "Sound Media Header",
+        | b"hmhd" => "Hint Media Header",
+        | b"nmhd" => "Null Media Header",
+        | b"dinf" => "Data Information",
+        | b"stbl" => "Sample Table",
 
         // Data information box children
-        | "dref" => "Data Reference",
-        | "url " => "Data Entry URL",
-        | "urn " => "Data Entry URN",
+        | b"dref" => "Data Reference",
+        | b"url " => "Data Entry URL",
+        | b"urn " => "Data Entry URN",
 
         // Sample table box children
-        | "stsd" => "Sample Description",
-        | "stts" => "Time-to-Sample",
-        | "ctts" => "Composition Time-to-Sample",
-        | "stsc" => "Sample-to-Chunk",
-        | "stsz" => "Sample Sizes",
-        | "stz2" => "Compact Sample Sizes",
-        | "stco" => "Chunk Offset (32-bit)",
-        | "co64" => "Chunk Offset (64-bit)",
-        | "stss" => "Sync Sample Table",
-        | "stsh" => "Shadow Sync Sample",
-        | "padb" => "Padding Bits",
-        | "stdp" => "Sample Degradation Priority",
-        | "sdtp" => "Sample Dependency",
-        | "sbgp" => "Sample-to-Group",
-        | "sgpd" => "Sample Group Description",
-        | "subs" => "Sub-Sample Information",
+        | b"stsd" => "Sample Description",
+        | b"stts" => "Time-to-Sample",
+        | b"ctts" => "Composition Time-to-Sample",
+        | b"stsc" => "Sample-to-Chunk",
+        | b"stsz" => "Sample Sizes",
+        | b"stz2" => "Compact Sample Sizes",
+        | b"stco" => "Chunk Offset (32-bit)",
+        | b"co64" => "Chunk Offset (64-bit)",
+        | b"stss" => "Sync Sample Table",
+        | b"stsh" => "Shadow Sync Sample",
+        | b"padb" => "Padding Bits",
+        | b"stdp" => "Sample Degradation Priority",
+        | b"sdtp" => "Sample Dependency",
+        | b"sbgp" => "Sample-to-Group",
+        | b"sgpd" => "Sample Group Description",
+        | b"subs" => "Sub-Sample Information",
 
         // Movie extends box children
-        | "mehd" => "Movie Extends Header",
-        | "trex" => "Track Extends Defaults",
-        | "leva" => "Level Assignment",
+        | b"mehd" => "Movie Extends Header",
+        | b"trex" => "Track Extends Defaults",
+        | b"leva" => "Level Assignment",
 
         // Movie fragment box children
-        | "mfhd" => "Movie Fragment Header",
-        | "traf" => "Track Fragment",
+        | b"mfhd" => "Movie Fragment Header",
+        | b"traf" => "Track Fragment",
 
         // Track fragment box children
-        | "tfhd" => "Track Fragment Header",
-        | "trun" => "Track Fragment Run",
-        | "tfdt" => "Track Fragment Decode Time",
+        | b"tfhd" => "Track Fragment Header",
+        | b"trun" => "Track Fragment Run",
+        | b"tfdt" => "Track Fragment Decode Time",
 
         // Movie fragment random access box children
-        | "tfra" => "Track Fragment Random Access",
-        | "mfro" => "Movie Fragment Random Access Offset",
+        | b"tfra" => "Track Fragment Random Access",
+        | b"mfro" => "Movie Fragment Random Access Offset",
 
         // Metadata box children
-        | "iloc" => "Item Location",
-        | "ipro" => "Item Protection",
-        | "iinf" => "Item Information",
-        | "xml " => "XML Metadata",
-        | "bxml" => "Binary XML Metadata",
-        | "pitm" => "Primary Item",
-        | "idat" => "Item Data",
-        | "iref" => "Item Reference",
+        | b"iloc" => "Item Location",
+        | b"ipro" => "Item Protection",
+        | b"iinf" => "Item Information",
+        | b"xml " => "XML Metadata",
+        | b"bxml" => "Binary XML Metadata",
+        | b"pitm" => "Primary Item",
+        | b"idat" => "Item Data",
+        | b"iref" => "Item Reference",
 
         // User data box children
-        | "cprt" => "Copyright",
-        | "name" => "Name",
-        | "©nam" => "Name (iTunes)",
-        | "©ART" => "Artist (iTunes)",
-        | "©alb" => "Album (iTunes)",
-        | "©day" => "Year (iTunes)",
-        | "©cmt" => "Comment (iTunes)",
-        | "©gen" => "Genre (iTunes)",
-        | "©too" => "Encoding Tool (iTunes)",
-        | "©wrt" => "Composer (iTunes)",
-        | "©grp" => "Grouping (iTunes)",
-        | "©lyr" => "Lyrics (iTunes)",
-        | "trkn" => "Track Number (iTunes)",
-        | "disk" => "Disk Number (iTunes)",
-        | "tmpo" => "Tempo (iTunes)",
-        | "covr" => "Cover Art (iTunes)",
-        | "aART" => "Album Artist (iTunes)",
-        | "----" => "Custom iTunes Metadata",
-        | "ilst" => "iTunes Metadata List",
-        | "mean" => "iTunes Metadata Mean",
-        | "data" => "iTunes Metadata Data",
-        | "keyw" => "Keywords",
-        | "catg" => "Category",
-        | "purl" => "Podcast URL",
-        | "egid" => "Episode Global Unique ID",
-        | "desc" => "Description",
-        | "ldes" => "Long Description",
-        | "sdes" => "Short Description",
+        | b"cprt" => "Copyright",
+        | b"name" => "Name",
+        | b"\xA9nam" => "Name (iTunes)",
+        | b"\xA9ART" => "Artist (iTunes)",
+        | b"\xA9alb" => "Album (iTunes)",
+        | b"\xA9day" => "Year (iTunes)",
+        | b"\xA9cmt" => "Comment (iTunes)",
+        | b"\xA9gen" => "Genre (iTunes)",
+        | b"\xA9too" => "Encoding Tool (iTunes)",
+        | b"\xA9wrt" => "Composer (iTunes)",
+        | b"\xA9grp" => "Grouping (iTunes)",
+        | b"\xA9lyr" => "Lyrics (iTunes)",
+        | b"trkn" => "Track Number (iTunes)",
+        | b"disk" => "Disk Number (iTunes)",
+        | b"tmpo" => "Tempo (iTunes)",
+        | b"covr" => "Cover Art (iTunes)",
+        | b"aART" => "Album Artist (iTunes)",
+        | b"----" => "Custom iTunes Metadata",
+        | b"ilst" => "iTunes Metadata List",
+        | b"mean" => "iTunes Metadata Mean",
+        | b"data" => "iTunes Metadata Data",
+        | b"keyw" => "Keywords",
+        | b"catg" => "Category",
+        | b"purl" => "Podcast URL",
+        | b"egid" => "Episode Global Unique ID",
+        | b"desc" => "Description",
+        | b"ldes" => "Long Description",
+        | b"sdes" => "Short Description",
 
         // Sample description entries (video)
-        | "avc1" => "AVC/H.264 Video",
-        | "avc2" => "AVC/H.264 Video (parameter sets in-band)",
-        | "avc3" => "AVC/H.264 Video (no parameter sets)",
-        | "avc4" => "AVC/H.264 Video (parameter sets in-band, no SPS/PPS)",
-        | "hvc1" => "HEVC/H.265 Video",
-        | "hev1" => "HEVC/H.265 Video (parameter sets in-band)",
-        | "mp4v" => "MPEG-4 Visual",
-        | "s263" => "H.263 Video",
-        | "vp08" => "VP8 Video",
-        | "vp09" => "VP9 Video",
-        | "av01" => "AV1 Video",
-        | "dvh1" => "Dolby Vision H.265",
-        | "dvhe" => "Dolby Vision H.265 (profile 8)",
-        | "mjp2" => "Motion JPEG 2000",
+        | b"avc1" => "AVC/H.264 Video",
+        | b"avc2" => "AVC/H.264 Video (parameter sets in-band)",
+        | b"avc3" => "AVC/H.264 Video (no parameter sets)",
+        | b"avc4" => "AVC/H.264 Video (parameter sets in-band, no SPS/PPS)",
+        | b"hvc1" => "HEVC/H.265 Video",
+        | b"hev1" => "HEVC/H.265 Video (parameter sets in-band)",
+        | b"mp4v" => "MPEG-4 Visual",
+        | b"s263" => "H.263 Video",
+        | b"vp08" => "VP8 Video",
+        | b"vp09" => "VP9 Video",
+        | b"av01" => "AV1 Video",
+        | b"dvh1" => "Dolby Vision H.265",
+        | b"dvhe" => "Dolby Vision H.265 (profile 8)",
+        | b"mjp2" => "Motion JPEG 2000",
 
         // Sample description entries (audio)
-        | "mp4a" => "MPEG-4 Audio (AAC)",
-        | "samr" => "AMR Narrow-Band Audio",
-        | "sawb" => "AMR Wide-Band Audio",
-        | "sawp" => "AMR Wide-Band+ Audio",
-        | "ac-3" => "AC-3 Audio (Dolby Digital)",
-        | "ec-3" => "Enhanced AC-3 Audio (Dolby Digital Plus)",
-        | "dtsc" => "DTS Coherent Acoustics",
-        | "dtsh" => "DTS-HD High Resolution",
-        | "dtsl" => "DTS-HD Master Audio",
-        | "dtse" => "DTS Express",
-        | "alac" => "Apple Lossless Audio",
-        | "fLaC" => "FLAC Audio",
-        | "Opus" => "Opus Audio",
-        | "mp3 " => "MPEG-1/2 Audio Layer III",
-        | "alaw" => "A-law Audio",
-        | "ulaw" => "μ-law Audio",
-        | "sowt" => "PCM Signed Little-Endian",
-        | "twos" => "PCM Signed Big-Endian",
-        | "raw " => "PCM Uncompressed",
-        | "lpcm" => "Linear PCM",
+        | b"mp4a" => "MPEG-4 Audio (AAC)",
+        | b"samr" => "AMR Narrow-Band Audio",
+        | b"sawb" => "AMR Wide-Band Audio",
+        | b"sawp" => "AMR Wide-Band+ Audio",
+        | b"ac-3" => "AC-3 Audio (Dolby Digital)",
+        | b"ec-3" => "Enhanced AC-3 Audio (Dolby Digital Plus)",
+        | b"dtsc" => "DTS Coherent Acoustics",
+        | b"dtsh" => "DTS-HD High Resolution",
+        | b"dtsl" => "DTS-HD Master Audio",
+        | b"dtse" => "DTS Express",
+        | b"alac" => "Apple Lossless Audio",
+        | b"fLaC" => "FLAC Audio",
+        | b"Opus" => "Opus Audio",
+        | b"mp3 " => "MPEG-1/2 Audio Layer III",
+        | b"alaw" => "A-law Audio",
+        | b"ulaw" => "μ-law Audio",
+        | b"sowt" => "PCM Signed Little-Endian",
+        | b"twos" => "PCM Signed Big-Endian",
+        | b"raw " => "PCM Uncompressed",
+        | b"lpcm" => "Linear PCM",
 
         // Sample description entries (text/subtitle)
-        | "tx3g" => "3GPP Timed Text",
-        | "text" => "QuickTime Text",
-        | "wvtt" => "WebVTT Subtitle",
-        | "stpp" => "XML Subtitle",
-        | "c608" => "CEA-608 Closed Captions",
-        | "c708" => "CEA-708 Closed Captions",
+        | b"tx3g" => "3GPP Timed Text",
+        | b"text" => "QuickTime Text",
+        | b"wvtt" => "WebVTT Subtitle",
+        | b"stpp" => "XML Subtitle",
+        | b"c608" => "CEA-608 Closed Captions",
+        | b"c708" => "CEA-708 Closed Captions",
 
         // Sample description entries (metadata)
-        | "mett" => "Metadata Text",
-        | "metx" => "Metadata XML",
-        | "urim" => "URI Metadata",
+        | b"mett" => "Metadata Text",
+        | b"metx" => "Metadata XML",
+        | b"urim" => "URI Metadata",
 
         // Protection/encryption boxes
-        | "sinf" => "Protection Scheme Information",
-        | "frma" => "Original Format",
-        | "schm" => "Scheme Type",
-        | "schi" => "Scheme Information",
-        | "encv" => "Encrypted Video Sample Entry",
-        | "enca" => "Encrypted Audio Sample Entry",
-        | "enct" => "Encrypted Text Sample Entry",
+        | b"sinf" => "Protection Scheme Information",
+        | b"frma" => "Original Format",
+        | b"schm" => "Scheme Type",
+        | b"schi" => "Scheme Information",
+        | b"encv" => "Encrypted Video Sample Entry",
+        | b"enca" => "Encrypted Audio Sample Entry",
+        | b"enct" => "Encrypted Text Sample Entry",
 
         // Additional container boxes
-        | "rinf" => "Restricted Scheme Information",
-        | "trgr" => "Track Grouping",
-        | "grpl" => "Group List",
+        | b"rinf" => "Restricted Scheme Information",
+        | b"trgr" => "Track Grouping",
+        | b"grpl" => "Group List",
 
         // QuickTime specific
-        | "wide" => "QuickTime Wide Atom (deprecated)",
-        | "pnot" => "Preview",
-        | "clip" => "Clipping",
-        | "crgn" => "Clipping Region",
-        | "matt" => "Matte",
-        | "kmat" => "Compressed Matte",
-        | "load" => "Track Load Settings",
-        | "imap" => "Track Input Map",
-        | "uuid" => "User Extension (UUID)",
+        | b"wide" => "QuickTime Wide Atom (deprecated)",
+        | b"pnot" => "Preview",
+        | b"clip" => "Clipping",
+        | b"crgn" => "Clipping Region",
+        | b"matt" => "Matte",
+        | b"kmat" => "Compressed Matte",
+        | b"load" => "Track Load Settings",
+        | b"imap" => "Track Input Map",
+        | b"uuid" => "User Extension (UUID)",
 
         // Additional audio/video configuration boxes
-        | "esds" => "MPEG-4 Elementary Stream Descriptor",
-        | "avcC" => "AVC Configuration",
-        | "hvcC" => "HEVC Configuration",
-        | "vpcC" => "VP Codec Configuration",
-        | "av1C" => "AV1 Configuration",
-        | "dac3" => "AC-3 Specific Box",
-        | "dec3" => "Enhanced AC-3 Specific Box",
-        | "dvc1" => "VC-1 Configuration",
-        | "btrt" => "Bit Rate",
-        | "colr" => "Color Information",
-        | "pasp" => "Pixel Aspect Ratio",
-        | "clap" => "Clean Aperture",
-        | "mdcv" => "Mastering Display Color Volume",
-        | "clli" => "Content Light Level",
-        | "fiel" => "Field/Frame Information",
+        | b"esds" => "MPEG-4 Elementary Stream Descriptor",
+        | b"avcC" => "AVC Configuration",
+        | b"hvcC" => "HEVC Configuration",
+        | b"vpcC" => "VP Codec Configuration",
+        | b"av1C" => "AV1 Configuration",
+        | b"dac3" => "AC-3 Specific Box",
+        | b"dec3" => "Enhanced AC-3 Specific Box",
+        | b"dvc1" => "VC-1 Configuration",
+        | b"btrt" => "Bit Rate",
+        | b"colr" => "Color Information",
+        | b"pasp" => "Pixel Aspect Ratio",
+        | b"clap" => "Clean Aperture",
+        | b"mdcv" => "Mastering Display Color Volume",
+        | b"clli" => "Content Light Level",
+        | b"fiel" => "Field/Frame Information",
 
         // Additional iTunes metadata boxes
-        | "©cpy" => "Copyright (iTunes)",
-        | "©dir" => "Director (iTunes)",
-        | "©ed1" => "Edit Date 1 (iTunes)",
-        | "©ed2" => "Edit Date 2 (iTunes)",
-        | "©ed3" => "Edit Date 3 (iTunes)",
-        | "©fmt" => "Format (iTunes)",
-        | "©inf" => "Information (iTunes)",
-        | "©prd" => "Producer (iTunes)",
-        | "©prf" => "Performers (iTunes)",
-        | "©req" => "Requirements (iTunes)",
-        | "©src" => "Source (iTunes)",
-        | "©swr" => "Software (iTunes)",
-        | "gnre" => "Genre (iTunes old)",
-        | "hdvd" => "HD Video (iTunes)",
-        | "pgap" => "Gapless Playback (iTunes)",
-        | "pcst" => "Podcast (iTunes)",
-        | "cpil" => "Compilation (iTunes)",
-        | "rtng" => "Rating (iTunes)",
-        | "stik" => "Media Type (iTunes)",
-        | "tven" => "TV Episode (iTunes)",
-        | "tves" => "TV Episode Number (iTunes)",
-        | "tvnn" => "TV Network Name (iTunes)",
-        | "tvsh" => "TV Show Name (iTunes)",
-        | "tvsn" => "TV Season (iTunes)",
-        | "apID" => "Apple Store Account (iTunes)",
-        | "akID" => "Apple Store Kind (iTunes)",
-        | "atID" => "Album iTunes ID (iTunes)",
-        | "cnID" => "iTunes Catalog ID (iTunes)",
-        | "geID" => "Genre iTunes ID (iTunes)",
-        | "plID" => "Playlist iTunes ID (iTunes)",
-        | "sfID" => "Store Front ID (iTunes)",
-        | "soaa" => "Sort Album Artist (iTunes)",
-        | "soal" => "Sort Album (iTunes)",
-        | "soar" => "Sort Artist (iTunes)",
-        | "soco" => "Sort Composer (iTunes)",
-        | "sonm" => "Sort Name (iTunes)",
-        | "sosn" => "Sort Show (iTunes)",
-        | "xid " => "Vendor ID (iTunes)",
+        | b"\xA9cpy" => "Copyright (iTunes)",
+        | b"\xA9dir" => "Director (iTunes)",
+        | b"\xA9ed1" => "Edit Date 1 (iTunes)",
+        | b"\xA9ed2" => "Edit Date 2 (iTunes)",
+        | b"\xA9ed3" => "Edit Date 3 (iTunes)",
+        | b"\xA9fmt" => "Format (iTunes)",
+        | b"\xA9inf" => "Information (iTunes)",
+        | b"\xA9prd" => "Producer (iTunes)",
+        | b"\xA9prf" => "Performers (iTunes)",
+        | b"\xA9req" => "Requirements (iTunes)",
+        | b"\xA9src" => "Source (iTunes)",
+        | b"\xA9swr" => "Software (iTunes)",
+        | b"gnre" => "Genre (iTunes old)",
+        | b"hdvd" => "HD Video (iTunes)",
+        | b"pgap" => "Gapless Playback (iTunes)",
+        | b"pcst" => "Podcast (iTunes)",
+        | b"cpil" => "Compilation (iTunes)",
+        | b"rtng" => "Rating (iTunes)",
+        | b"stik" => "Media Type (iTunes)",
+        | b"tven" => "TV Episode (iTunes)",
+        | b"tves" => "TV Episode Number (iTunes)",
+        | b"tvnn" => "TV Network Name (iTunes)",
+        | b"tvsh" => "TV Show Name (iTunes)",
+        | b"tvsn" => "TV Season (iTunes)",
+        | b"apID" => "Apple Store Account (iTunes)",
+        | b"akID" => "Apple Store Kind (iTunes)",
+        | b"atID" => "Album iTunes ID (iTunes)",
+        | b"cnID" => "iTunes Catalog ID (iTunes)",
+        | b"geID" => "Genre iTunes ID (iTunes)",
+        | b"plID" => "Playlist iTunes ID (iTunes)",
+        | b"sfID" => "Store Front ID (iTunes)",
+        | b"soaa" => "Sort Album Artist (iTunes)",
+        | b"soal" => "Sort Album (iTunes)",
+        | b"soar" => "Sort Artist (iTunes)",
+        | b"soco" => "Sort Composer (iTunes)",
+        | b"sonm" => "Sort Name (iTunes)",
+        | b"sosn" => "Sort Show (iTunes)",
+        | b"xid " => "Vendor ID (iTunes)",
 
         // Additional DASH/streaming boxes (not duplicating existing ones)
-        | "tfxd" => "Track Fragment Extended Decode Time",
-        | "tfrf" => "Track Fragment Reference",
-        | "ssix" => "Sub-Sample Index",
-        | "prft" => "Producer Reference Time",
-        | "emsg" => "Event Message",
+        | b"tfxd" => "Track Fragment Extended Decode Time",
+        | b"tfrf" => "Track Fragment Reference",
+        | b"ssix" => "Sub-Sample Index",
+        | b"prft" => "Producer Reference Time",
+        | b"emsg" => "Event Message",
 
         // Default
         | _ => "Unknown Box Type"

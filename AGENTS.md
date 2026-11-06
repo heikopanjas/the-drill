@@ -112,7 +112,9 @@ See skill: `git-workflow`
 
 - ISOBMFF modules (`src/isobmff/`):
   - `src/isobmff.rs` - Module entry point and re-exports
-  - `src/isobmff/box.rs` - ISOBMFF box data structure and container type detection
+  - `src/isobmff/box.rs` - ISOBMFF box data structure and box type descriptions
+  - `src/isobmff/fourcc.rs` - `FourCc`, the raw four-byte box type with escaped display
+  - `src/isobmff/container.rs` - `ContainerKind`: which boxes are containers in which parent, and their prefixes before the first child
   - `src/isobmff/content.rs` - Content enum and re-exports for all box types
   - `src/isobmff/dissector.rs` - ISO Base Media File Format (MP4, MOV, M4A, etc.) box dissection
   - `src/isobmff/itunes_metadata.rs` - iTunes metadata box content parsing and data types
@@ -122,7 +124,9 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/media_header.rs` - MediaHeaderBox (mdhd)
   - `src/isobmff/boxes/handler.rs` - HandlerBox (hdlr)
   - `src/isobmff/boxes/media_info_header.rs` - VideoMediaHeaderBox, SoundMediaHeaderBox, NullMediaHeaderBox
-  - `src/isobmff/boxes/data_reference.rs` - DataReferenceBox, UrlEntryBox, UrnEntryBox
+  - `src/isobmff/boxes/data_reference.rs` - DataReferenceBox (dref prefix), UrlEntryBox, UrnEntryBox
+  - `src/isobmff/boxes/item_protection.rs` - ItemProtectionBox (ipro prefix)
+  - `src/isobmff/boxes/meta.rs` - MetaBox (meta layout: ISO FullBox or QuickTime)
   - `src/isobmff/boxes/sample_table.rs` - Sample table boxes (stsd, stts, stsc, stsz, stco, co64)
   - `src/isobmff/boxes/edit_list.rs` - EditListBox (elst)
   - `src/isobmff/boxes/chapter.rs` - ChapterBox (chap)
@@ -149,7 +153,7 @@ See skill: `git-workflow`
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
-- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent; 21 box types have typed decoders, the remaining named types are described but opaque
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 22 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: Automatic detection based on file headers (ID3 tags, MPEG sync patterns, ISOBMFF ftyp boxes)
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support

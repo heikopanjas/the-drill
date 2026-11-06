@@ -4,6 +4,16 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.2.0, box identity and container prefixes, 18:05 CET)
+
+- fixed f06: the dref prefix is decoded (it was unreachable before) and its entry count is checked against the entries present
+- fixed f07: ipro children start after its 6-byte prefix; the protection count is checked
+- fixed f08: meta is read in the quicktime layout (first child hdlr) and the iso fullbox layout, and an empty meta is malformed; children of ilst are metadata items whatever their type, while item codes elsewhere are leaf boxes; mean and name use the itunes layout only inside freeform ---- items
+- fixed f09: box types are kept as raw bytes and binary codes are shown escaped instead of as `?`; uuid user types are part of the 24 or 32-byte header and shown in the output
+- container decisions live in one table (src/isobmff/container.rs), replacing the separate container and itunes item lists
+- rationale: the walker misread several real-world layouts and could not tell distinct binary keys apart
+- version bump: 3.1.0 to 3.2.0 (MINOR - new decoded fields and container handling in the output)
+
 ### 2026-11-06 (v3.1.0, diagnostics and exit status contract, 17:20 CET)
 
 - fixed f05: malformed boxes and frames are no longer silently shown as successful; they produce diagnostics on standard error with their path and offset

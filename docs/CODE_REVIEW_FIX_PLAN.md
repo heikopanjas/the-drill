@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: step 05 done (v3.2.0); remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -656,7 +656,21 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   subprocess tests verify stderr/status through actual dispatch. Files:
   media_dissector.rs, frame.rs, box.rs, format dissectors, diagnostic component and
   main.rs. Depends on 03.
-- [ ] **05 — Box identity and container prefixes (F06–F09).** Raw FourCC/UUID
+- [x] **05 — Box identity and container prefixes (F06–F09).** Done in 3.2.0:
+  box types are raw `FourCc` bytes with escaped display; `uuid` user types are
+  part of the 24/32-byte header and truncated user types are malformed.
+  `container.rs` decides container kinds from the box and its parent: every
+  `ilst` child is a metadata item (including binary key indices), item codes
+  elsewhere are leaves, and `mean`/`name` use the iTunes layout only inside
+  `----`. `dref` (FullBox + u32 count) and `ipro` (FullBox + u16 count)
+  prefixes are decoded, kept as raw prefix bytes and compared with the actual
+  children; `meta` is detected as QuickTime (first child `hdlr`) or ISO
+  FullBox, and a missing FullBox header is malformed. The parent type is passed
+  down as a `Scope`; the full ancestry and `keys` handler context are left for
+  step 09, which needs them. Fuzzing the ISOBMFF targets for 3 minutes each
+  (5.2M runs, seeded with the new structures) found no failures. Original step
+  text follows.
+  **05 — Box identity and container prefixes (F06–F09).** Raw FourCC/UUID
   representation; bounded dref/ipro prefixes; parent/dialect context for meta and
   metadata entries. Acceptance: header sizes, count validation and child offsets
   are correct for both normal/extended forms. Depends on 03/04.

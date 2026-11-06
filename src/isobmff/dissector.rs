@@ -12,7 +12,13 @@ use crate::{
     cli::DissectOptions,
     diagnostic::{DiagnosticKind, DissectSession},
     dissection::DissectedFormat,
-    isobmff::{r#box::IsobmffBox, content::*, itunes_metadata::ItunesMetadata},
+    isobmff::{
+        r#box::IsobmffBox,
+        container::{ContainerKind, MAX_PREFIX_LEN},
+        content::*,
+        fourcc::FourCc,
+        itunes_metadata::ItunesMetadata
+    },
     media_dissector::{MediaDissector, ReadSeek, source_len},
     require
 };
@@ -51,7 +57,7 @@ impl IsobmffBox
     fn fmt_with_indent_and_options(&self, f: &mut fmt::Formatter<'_>, indent: usize, verbose: bool, show_dump: bool) -> fmt::Result
     {
         // Skip certain technical boxes unless verbose mode is enabled
-        if verbose == false && matches!(self.box_type.as_str(), "mdat" | "free" | "stts" | "stsc" | "stsz" | "stco" | "co64" | "ctts")
+        if verbose == false && matches!(self.box_type.as_bytes(), b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stco" | b"co64" | b"ctts")
         {
             return Ok(());
         }
@@ -66,13 +72,18 @@ impl IsobmffBox
         {
             writeln!(f, "{}Box at offset 0x{:08X}: {} - Size: {} bytes", indent_str, self.offset, box_info.cyan(), self.size)?;
         }
-        else if matches!(self.box_type.as_str(), "ftyp" | "mdat")
+        else if matches!(self.box_type.as_bytes(), b"ftyp" | b"mdat")
         {
             writeln!(f, "{}Box at offset 0x{:08X}: {} - Size: {} bytes", indent_str, self.offset, box_info.yellow(), self.size)?;
         }
         else
         {
             writeln!(f, "{}Box at offset 0x{:08X}: {} - Size: {} bytes", indent_str, self.offset, box_info, self.size)?;
+        }
+
+        if let Some(user_type) = &self.user_type
+        {
+            writeln!(f, "{}    User Type: {}", indent_str, format_uuid(user_type))?;
         }
 
         // Display parsed content for iTunes metadata boxes
@@ -101,7 +112,7 @@ impl IsobmffBox
             writeln!(f, "{}    Raw data:", indent_str)?;
             // Limit hexdump for covr boxes (cover art) and large data boxes (likely images) to 128 bytes
             // Data boxes > 1KB are likely image data inside covr/artwork containers
-            let hexdump = if self.box_type == "covr" || (self.box_type == "data" && self.data.len() > 1024)
+            let hexdump = if self.box_type == b"covr" || (self.box_type == b"data" && self.data.len() > 1024)
             {
                 crate::hexdump::format_hexdump_limited(&self.data, 0, Some(128))
             }
@@ -132,100 +143,33 @@ impl IsobmffBox
 /// ISOBMFF (ISO Base Media File Format) dissector - unit struct
 pub struct IsobmffDissector;
 
+/// Largest box header: 32-bit size, type, 64-bit largesize and a 16-byte `uuid` user type
+const MAX_HEADER_SIZE: u64 = 32;
+
+/// Leaf payloads above this size, typically media data, are not read
+const MAX_LEAF_PAYLOAD: u64 = 1024 * 1024;
+
 impl IsobmffDissector
 {
-    /// Convert box type bytes to string, handling MacRoman encoding
-    /// In iTunes metadata, 0xA9 (MacRoman ©) is replaced with '@' for display
-    fn box_type_to_string(bytes: &[u8]) -> String
-    {
-        bytes
-            .iter()
-            .map(|&b| {
-                if b == 0xA9
-                {
-                    '©' // Keep the © symbol
-                }
-                else if b.is_ascii_graphic() || b == b' '
-                {
-                    b as char
-                }
-                else
-                {
-                    '?' // Replace other non-printable characters
-                }
-            })
-            .collect()
-    }
-
-    /// Check if a box is an iTunes metadata box (should have 'data' child)
-    fn is_itunes_metadata_box(box_type: &str) -> bool
-    {
-        // iTunes metadata boxes: text boxes with ©, other known metadata boxes
-        box_type.starts_with('©') ||
-            matches!(
-                box_type,
-                "trkn" |
-                    "disk" |
-                    "tmpo" |
-                    "covr" |
-                    "aART" |
-                    "----" |
-                    "gnre" |
-                    "hdvd" |
-                    "pgap" |
-                    "pcst" |
-                    "cpil" |
-                    "rtng" |
-                    "stik" |
-                    "tven" |
-                    "tves" |
-                    "tvnn" |
-                    "tvsh" |
-                    "tvsn" |
-                    "apID" |
-                    "akID" |
-                    "atID" |
-                    "cnID" |
-                    "geID" |
-                    "plID" |
-                    "sfID" |
-                    "soaa" |
-                    "soal" |
-                    "soar" |
-                    "soco" |
-                    "sonm" |
-                    "sosn" |
-                    "xid " |
-                    "keyw" |
-                    "catg" |
-                    "purl" |
-                    "egid" |
-                    "desc" |
-                    "ldes" |
-                    "sdes"
-            )
-    }
-
     /// Walks the boxes between `start_offset` and `end_offset` of `file`
     ///
     /// Every header and box must lie completely inside the parent range; sizes are checked against the bytes
     /// available in the parent before any offset arithmetic, so oversized or overflowing sizes cannot wrap. An invalid
     /// header ends the walk of its parent with a malformed diagnostic, because the next sibling cannot be located;
-    /// boxes before it and the siblings of the parent are kept. Nesting beyond the depth limit and boxes beyond the
-    /// node limit are not walked, and leaf payloads beyond the retained-byte limit are not read; each limit is
-    /// reported once. Payloads that fail to decode are kept raw and reported as malformed.
+    /// boxes before it and the siblings of the parent are kept. Container prefixes are decoded, and declared child
+    /// counts are compared with the children found. Nesting beyond the depth limit and boxes beyond the node limit are
+    /// not walked, and leaf payloads beyond the retained-byte limit are not read; each limit is reported once.
+    /// Payloads that fail to decode are kept raw and reported as malformed.
     ///
     /// # Errors
     ///
     /// Returns an error only if reading the source fails
-    fn parse_boxes(
-        file: &mut dyn ReadSeek, start_offset: u64, end_offset: u64, depth: usize, parent_path: &str, session: &mut DissectSession
-    ) -> Result<Vec<IsobmffBox>>
+    fn parse_boxes(file: &mut dyn ReadSeek, start_offset: u64, end_offset: u64, scope: Scope, session: &mut DissectSession) -> Result<Vec<IsobmffBox>>
     {
         let max_depth = session.budget.limits().max_box_depth;
-        if depth > max_depth
+        if scope.depth > max_depth
         {
-            session.limit_exceeded(parent_path, start_offset, format!("Box nesting depth limit of {} reached; deeper boxes are not dissected", max_depth));
+            session.limit_exceeded(scope.path, start_offset, format!("Box nesting depth limit of {} reached; deeper boxes are not dissected", max_depth));
             return Ok(Vec::new());
         }
 
@@ -235,12 +179,13 @@ impl IsobmffDissector
         while current_offset < end_offset
         {
             let available = end_offset - current_offset;
-            let header = Self::read_header_bytes(file, current_offset, available)?;
-            let box_path = Self::child_path(parent_path, &header.get(4..8).map_or_else(|| "?".to_string(), Self::box_type_to_string));
+            let header_bytes = Self::read_bytes(file, current_offset, available.min(MAX_HEADER_SIZE))?;
+            let type_label = header_bytes.get(4..8).map_or_else(|| "?".to_string(), |bytes| FourCc([bytes[0], bytes[1], bytes[2], bytes[3]]).to_string());
+            let box_path = Self::child_path(scope.path, &type_label);
 
-            let (box_type, box_size, header_size) = match Self::parse_box_header(&header, available)
+            let header = match Self::parse_box_header(&header_bytes, available)
             {
-                | Ok(parsed) => parsed,
+                | Ok(header) => header,
                 | Err(error) =>
                 {
                     session.report.push(DiagnosticKind::Malformed, &box_path, current_offset, error);
@@ -253,75 +198,100 @@ impl IsobmffDissector
                 break;
             }
 
-            let mut isobmff_box = IsobmffBox::new(current_offset, box_type.clone(), box_size, header_size);
+            let mut isobmff_box = IsobmffBox::new(current_offset, header.box_type, header.user_type, header.size, header.header_size);
+            let child_scope = Scope { path: &box_path, parent_type: Some(header.box_type), depth: scope.depth + 1 };
 
-            // Parse container contents or read data
-            if isobmff_box.is_container == true
+            match ContainerKind::of(&header.box_type, scope.parent_type.as_ref())
             {
-                let mut content_start = current_offset + header_size;
-                let content_end = current_offset + box_size;
-
-                // Special handling for FullBox containers - they have version/flags (4 bytes) before children
-                // meta: just version/flags
-                // dref: version/flags + entry_count (8 bytes total)
-                if isobmff_box.box_type == "meta" && content_end - content_start >= 4
+                | Some(kind) =>
                 {
-                    content_start += 4; // Skip version (1 byte) + flags (3 bytes)
+                    isobmff_box.is_container = true;
+                    Self::parse_container(file, &mut isobmff_box, kind, child_scope, session)?;
                 }
-                else if isobmff_box.box_type == "dref" && content_end - content_start >= 8
-                {
-                    content_start += 8; // Skip version/flags (4 bytes) + entry_count (4 bytes)
-                }
-
-                isobmff_box.children = Self::parse_boxes(file, content_start, content_end, depth + 1, &box_path, session)?;
-
-                // Parse iTunes metadata if this is a metadata box with a 'data' child
-                if Self::is_itunes_metadata_box(&box_type) &&
-                    let Some(data_box) = isobmff_box.children.iter().find(|child| child.box_type == "data") &&
-                    data_box.data.is_empty() == false
-                {
-                    match ItunesMetadata::parse(&box_type, &data_box.data)
-                    {
-                        | Ok(metadata) => isobmff_box.itunes_content = Some(metadata),
-                        | Err(error) => session.report.push(DiagnosticKind::Malformed, &format!("{}/data", box_path), data_box.offset, error)
-                    }
-                }
-            }
-            else
-            {
-                // Read box data for leaf boxes (but limit very large boxes like mdat)
-                let data_size = isobmff_box.data_size();
-
-                // Only read data for smaller boxes (skip large media data) while the retained-byte budget allows it
-                if data_size > 0 && data_size <= 1024 * 1024
-                {
-                    match session.budget.charge_bytes(data_size)
-                    {
-                        | Err(error) => session.limit_exceeded(&box_path, current_offset, error),
-                        | Ok(()) =>
-                        {
-                            file.seek(SeekFrom::Start(current_offset + header_size))?;
-                            let mut data = vec![0u8; data_size as usize];
-                            file.read_exact(&mut data).with_context(|| format!("Failed to read '{}' box data at 0x{:08X}", box_type, current_offset))?;
-                            isobmff_box.data = data;
-
-                            match Self::decode_leaf(&box_type, &isobmff_box.data)
-                            {
-                                | Some(Ok(content)) => isobmff_box.content = Some(content),
-                                | Some(Err(error)) => session.report.push(DiagnosticKind::Malformed, &box_path, current_offset, error),
-                                | None =>
-                                {}
-                            }
-                        }
-                    }
-                }
+                | None => Self::read_leaf(file, &mut isobmff_box, scope.parent_type.as_ref(), &box_path, session)?
             }
 
             boxes.push(isobmff_box);
-            current_offset += box_size;
+            current_offset += header.size;
         }
 
         Ok(boxes)
+    }
+
+    /// Decodes a container's prefix, walks its children, checks the declared child count and decodes iTunes items
+    ///
+    /// A prefix that cannot be decoded is reported as malformed and the children are not walked, because their start is
+    /// unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only if reading the source fails
+    fn parse_container(file: &mut dyn ReadSeek, isobmff_box: &mut IsobmffBox, kind: ContainerKind, scope: Scope, session: &mut DissectSession) -> Result<()>
+    {
+        let payload_start = isobmff_box.offset + isobmff_box.header_size;
+        let payload_end = isobmff_box.offset + isobmff_box.size;
+        let prefix_bytes = Self::read_bytes(file, payload_start, isobmff_box.data_size().min(MAX_PREFIX_LEN as u64))?;
+
+        let prefix = match kind.decode_prefix(&prefix_bytes)
+        {
+            | Ok(prefix) => prefix,
+            | Err(error) =>
+            {
+                session.report.push(DiagnosticKind::Malformed, scope.path, isobmff_box.offset, error);
+                isobmff_box.data = prefix_bytes;
+                return Ok(());
+            }
+        };
+        isobmff_box.data = prefix_bytes[..prefix.len].to_vec();
+        isobmff_box.content = prefix.content;
+        isobmff_box.children = Self::parse_boxes(file, payload_start + prefix.len as u64, payload_end, scope, session)?;
+
+        if let Some(declared) = prefix.declared_children &&
+            declared != isobmff_box.children.len() as u64
+        {
+            let message = format!("'{}' declares {} entries but contains {}", isobmff_box.box_type, declared, isobmff_box.children.len());
+            session.report.push(DiagnosticKind::Malformed, scope.path, isobmff_box.offset, message);
+        }
+
+        // Decode the value of an iTunes metadata item from its 'data' child
+        if kind == ContainerKind::MetadataItem &&
+            let Some(data_box) = isobmff_box.children.iter().find(|child| child.box_type == b"data") &&
+            data_box.data.is_empty() == false
+        {
+            match ItunesMetadata::parse(&isobmff_box.box_type, &data_box.data)
+            {
+                | Ok(metadata) => isobmff_box.itunes_content = Some(metadata),
+                | Err(error) => session.report.push(DiagnosticKind::Malformed, &format!("{}/data", scope.path), data_box.offset, error)
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads and decodes a leaf box payload; media payloads above 1 MiB and payloads beyond the byte limit are not read
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only if reading the source fails
+    fn read_leaf(file: &mut dyn ReadSeek, isobmff_box: &mut IsobmffBox, parent_type: Option<&FourCc>, path: &str, session: &mut DissectSession) -> Result<()>
+    {
+        let data_size = isobmff_box.data_size();
+        require!(data_size > 0 && data_size <= MAX_LEAF_PAYLOAD, Ok(()));
+
+        if let Err(error) = session.budget.charge_bytes(data_size)
+        {
+            session.limit_exceeded(path, isobmff_box.offset, error);
+            return Ok(());
+        }
+
+        isobmff_box.data = Self::read_bytes(file, isobmff_box.offset + isobmff_box.header_size, data_size)?;
+        match Self::decode_leaf(&isobmff_box.box_type, parent_type, &isobmff_box.data)
+        {
+            | Some(Ok(content)) => isobmff_box.content = Some(content),
+            | Some(Err(error)) => session.report.push(DiagnosticKind::Malformed, path, isobmff_box.offset, error),
+            | None =>
+            {}
+        }
+        Ok(())
     }
 
     /// Returns the diagnostic path of a child box
@@ -337,85 +307,132 @@ impl IsobmffDissector
         }
     }
 
-    /// Reads the header bytes at `offset`: 16 bytes, or fewer when the parent has fewer `available` bytes left
+    /// Reads `len` bytes at `offset`
     ///
     /// # Errors
     ///
     /// Returns an error if seeking or reading fails
-    fn read_header_bytes(file: &mut dyn ReadSeek, offset: u64, available: u64) -> Result<Vec<u8>>
+    fn read_bytes(file: &mut dyn ReadSeek, offset: u64, len: u64) -> Result<Vec<u8>>
     {
-        let mut header = vec![0u8; available.min(16) as usize];
+        let mut bytes = vec![0u8; len as usize];
         file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut header).with_context(|| format!("Failed to read box header at 0x{:08X}", offset))?;
-        Ok(header)
+        file.read_exact(&mut bytes).with_context(|| format!("Failed to read {} bytes at 0x{:08X}", len, offset))?;
+        Ok(bytes)
     }
 
-    /// Validates a box header, returning its type, total size and header size
+    /// Validates a box header
     ///
     /// `header` holds the bytes at the start of the box, and `available` is the number of bytes left in the parent; it
-    /// bounds both the header and the declared size. Size 0 extends the box to the end of its parent, and size 1
-    /// announces a 64-bit largesize.
+    /// bounds both the header and the declared size. Size 0 extends the box to the end of its parent, size 1 announces a
+    /// 64-bit largesize, and `uuid` boxes carry a 16-byte user type as part of the header.
     ///
     /// # Errors
     ///
     /// Returns an error if the header is truncated, or the size is smaller than the header or extends beyond the parent
-    fn parse_box_header(header: &[u8], available: u64) -> Result<(String, u64, u64)>
+    fn parse_box_header(header: &[u8], available: u64) -> Result<BoxHeader>
     {
         require!(header.len() >= 8, Err(anyhow!("Truncated box header: only {} bytes left in parent", available)));
 
         let mut reader = ByteReader::new(header);
         let size_32 = reader.u32()?;
-        let box_type = Self::box_type_to_string(&reader.array::<4>()?);
+        let box_type = FourCc(reader.array()?);
 
-        let (box_size, header_size) = match size_32
+        let (size, mut header_size) = match size_32
         {
             | 0 => (available, 8),
             | 1 => (reader.u64().with_context(|| format!("Truncated extended size of '{}' box: only {} bytes left in parent", box_type, available))?, 16),
             | size => (u64::from(size), 8)
         };
-
-        if box_size < header_size
+        let user_type = if box_type == b"uuid"
         {
-            return Err(anyhow!("Invalid size {} of '{}' box (smaller than its {}-byte header)", box_size, box_type, header_size));
+            header_size += 16;
+            Some(reader.array().with_context(|| format!("Truncated user type of 'uuid' box: only {} bytes left in parent", available))?)
         }
-        if box_size > available
+        else
         {
-            return Err(anyhow!("'{}' box extends beyond its parent (size: {}, available: {})", box_type, box_size, available));
+            None
+        };
+
+        if size < header_size
+        {
+            return Err(anyhow!("Invalid size {} of '{}' box (smaller than its {}-byte header)", size, box_type, header_size));
+        }
+        if size > available
+        {
+            return Err(anyhow!("'{}' box extends beyond its parent (size: {}, available: {})", box_type, size, available));
         }
 
-        Ok((box_type, box_size, header_size))
+        Ok(BoxHeader { box_type, user_type, size, header_size })
     }
 
-    /// Decodes a leaf payload with the decoder for `box_type`, or returns `None` if the type has no decoder
-    fn decode_leaf(box_type: &str, data: &[u8]) -> Option<Result<IsobmffContent>>
+    /// Decodes a leaf payload with the decoder for `box_type` in a parent of `parent_type`
+    ///
+    /// Returns `None` if the type has no decoder in this context. `mean` and `name` use the iTunes layout only inside a
+    /// freeform `----` item; elsewhere, such as QuickTime user data, their layout differs and they stay opaque.
+    fn decode_leaf(box_type: &FourCc, parent_type: Option<&FourCc>, data: &[u8]) -> Option<Result<IsobmffContent>>
     {
-        let content = match box_type
+        let in_freeform_item = parent_type.is_some_and(|parent| *parent == b"----");
+        let content = match box_type.as_bytes()
         {
-            | "ftyp" => FileTypeBox::parse(data).map(IsobmffContent::FileType),
-            | "mvhd" => MovieHeaderBox::parse(data).map(IsobmffContent::MovieHeader),
-            | "tkhd" => TrackHeaderBox::parse(data).map(IsobmffContent::TrackHeader),
-            | "mdhd" => MediaHeaderBox::parse(data).map(IsobmffContent::MediaHeader),
-            | "hdlr" => HandlerBox::parse(data).map(IsobmffContent::Handler),
-            | "vmhd" => VideoMediaHeaderBox::parse(data).map(IsobmffContent::VideoMediaHeader),
-            | "smhd" => SoundMediaHeaderBox::parse(data).map(IsobmffContent::SoundMediaHeader),
-            | "nmhd" => NullMediaHeaderBox::parse(data).map(IsobmffContent::NullMediaHeader),
-            | "dref" => DataReferenceBox::parse(data).map(IsobmffContent::DataReference),
-            | "stsd" => SampleDescriptionBox::parse(data).map(IsobmffContent::SampleDescription),
-            | "stts" => TimeToSampleBox::parse(data).map(IsobmffContent::TimeToSample),
-            | "stsc" => SampleToChunkBox::parse(data).map(IsobmffContent::SampleToChunk),
-            | "stsz" => SampleSizeBox::parse(data).map(IsobmffContent::SampleSize),
-            | "stco" => ChunkOffsetBox::parse(data).map(IsobmffContent::ChunkOffset),
-            | "co64" => ChunkOffset64Box::parse(data).map(IsobmffContent::ChunkOffset64),
-            | "elst" => EditListBox::parse(data).map(IsobmffContent::EditList),
-            | "url " => UrlEntryBox::parse(data).map(IsobmffContent::UrlEntry),
-            | "urn " => UrnEntryBox::parse(data).map(IsobmffContent::UrnEntry),
-            | "chap" => ChapterBox::parse(data).map(IsobmffContent::Chapter),
-            | "mean" => MetadataMeanBox::parse(data).map(IsobmffContent::MetadataMean),
-            | "name" => MetadataNameBox::parse(data).map(IsobmffContent::MetadataName),
+            | b"ftyp" => FileTypeBox::parse(data).map(IsobmffContent::FileType),
+            | b"mvhd" => MovieHeaderBox::parse(data).map(IsobmffContent::MovieHeader),
+            | b"tkhd" => TrackHeaderBox::parse(data).map(IsobmffContent::TrackHeader),
+            | b"mdhd" => MediaHeaderBox::parse(data).map(IsobmffContent::MediaHeader),
+            | b"hdlr" => HandlerBox::parse(data).map(IsobmffContent::Handler),
+            | b"vmhd" => VideoMediaHeaderBox::parse(data).map(IsobmffContent::VideoMediaHeader),
+            | b"smhd" => SoundMediaHeaderBox::parse(data).map(IsobmffContent::SoundMediaHeader),
+            | b"nmhd" => NullMediaHeaderBox::parse(data).map(IsobmffContent::NullMediaHeader),
+            | b"stsd" => SampleDescriptionBox::parse(data).map(IsobmffContent::SampleDescription),
+            | b"stts" => TimeToSampleBox::parse(data).map(IsobmffContent::TimeToSample),
+            | b"stsc" => SampleToChunkBox::parse(data).map(IsobmffContent::SampleToChunk),
+            | b"stsz" => SampleSizeBox::parse(data).map(IsobmffContent::SampleSize),
+            | b"stco" => ChunkOffsetBox::parse(data).map(IsobmffContent::ChunkOffset),
+            | b"co64" => ChunkOffset64Box::parse(data).map(IsobmffContent::ChunkOffset64),
+            | b"elst" => EditListBox::parse(data).map(IsobmffContent::EditList),
+            | b"url " => UrlEntryBox::parse(data).map(IsobmffContent::UrlEntry),
+            | b"urn " => UrnEntryBox::parse(data).map(IsobmffContent::UrnEntry),
+            | b"chap" => ChapterBox::parse(data).map(IsobmffContent::Chapter),
+            | b"mean" if in_freeform_item == true => MetadataMeanBox::parse(data).map(IsobmffContent::MetadataMean),
+            | b"name" if in_freeform_item == true => MetadataNameBox::parse(data).map(IsobmffContent::MetadataName),
             | _ => return None
         };
         Some(content)
     }
+}
+
+/// Validated box header
+#[derive(Debug)]
+struct BoxHeader
+{
+    box_type:    FourCc,
+    user_type:   Option<[u8; 16]>,
+    size:        u64,
+    header_size: u64
+}
+
+/// Position of a list of sibling boxes in the box tree
+#[derive(Debug, Clone, Copy)]
+struct Scope<'a>
+{
+    /// Diagnostic path of the parent box, empty at top level
+    path:        &'a str,
+    /// Type of the parent box, `None` at top level
+    parent_type: Option<FourCc>,
+    /// Nesting depth of the sibling boxes
+    depth:       usize
+}
+
+impl Scope<'_>
+{
+    /// Scope of the top-level boxes of a file
+    const TOP_LEVEL: Scope<'static> = Scope { path: "", parent_type: None, depth: 0 };
+}
+
+/// Formats a 16-byte UUID in the canonical 8-4-4-4-12 hexadecimal form
+fn format_uuid(bytes: &[u8; 16]) -> String
+{
+    let hex: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
+    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
 /// Writes the header and box structure sections of a dissected ISOBMFF file selected by `options`
@@ -429,7 +446,7 @@ pub fn render_boxes(boxes: &[IsobmffBox], options: &DissectOptions, out: &mut dy
     {
         writeln!(out, "\n{}", "ISO Base Media File Format Header:".bright_cyan().bold())?;
         if let Some(ftyp) = boxes.first() &&
-            ftyp.box_type == "ftyp"
+            ftyp.box_type == b"ftyp"
         {
             writeln!(out, "{}", ftyp)?;
         }
@@ -462,7 +479,7 @@ impl MediaDissector for IsobmffDissector
     fn dissect(&self, source: &mut dyn ReadSeek, _options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>
     {
         let file_size = source_len(source)?;
-        let boxes = Self::parse_boxes(source, 0, file_size, 0, "", session).context("Failed to read ISOBMFF boxes")?;
+        let boxes = Self::parse_boxes(source, 0, file_size, Scope::TOP_LEVEL, session).context("Failed to read ISOBMFF boxes")?;
         Ok(DissectedFormat::Isobmff(boxes))
     }
 
@@ -510,7 +527,7 @@ mod tests
     fn walk_with_limits(bytes: &[u8], limits: DissectLimits) -> (Vec<IsobmffBox>, DissectSession)
     {
         let mut session = DissectSession { budget: Budget::new(limits), ..DissectSession::default() };
-        let boxes = IsobmffDissector::parse_boxes(&mut Cursor::new(bytes), 0, bytes.len() as u64, 0, "", &mut session).unwrap();
+        let boxes = IsobmffDissector::parse_boxes(&mut Cursor::new(bytes), 0, bytes.len() as u64, Scope::TOP_LEVEL, &mut session).unwrap();
         (boxes, session)
     }
 
@@ -530,7 +547,7 @@ mod tests
     fn assert_malformed_after_ftyp(suffix: &[u8], path: &str)
     {
         let (boxes, session) = walk(&after_ftyp(suffix));
-        assert_eq!(boxes[0].box_type, "ftyp");
+        assert_eq!(boxes[0].box_type, b"ftyp");
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, path)], "suffix {:02X?}", suffix);
     }
 
@@ -555,7 +572,7 @@ mod tests
         let (boxes, session) = walk(&after_ftyp(&moov));
 
         assert_eq!(boxes.len(), 2);
-        assert_eq!(boxes[1].box_type, "moov");
+        assert_eq!(boxes[1].box_type, b"moov");
         assert_eq!(boxes[1].children.len(), 1);
         assert_eq!(boxes[1].children[0].offset, 28);
         assert_eq!(boxes[1].children[0].data, [1, 2]);
@@ -633,7 +650,7 @@ mod tests
         bytes.extend(isobmff_box(b"skip", &[0; 8]));
         let (boxes, session) = walk(&after_ftyp(&bytes));
 
-        let types: Vec<&str> = boxes.iter().map(|b| b.box_type.as_str()).collect();
+        let types: Vec<String> = boxes.iter().map(|b| b.box_type.to_string()).collect();
         assert_eq!(types, ["ftyp", "moov", "skip"]);
         assert!(boxes[1].children.is_empty());
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "moov/free")]);
@@ -727,12 +744,184 @@ mod tests
     {
         let (boxes, session) = walk(&sample_isobmff_file());
         let all = flatten(&boxes);
-        let decoded: Vec<&str> = all.iter().filter(|b| b.content.is_some() || b.itunes_content.is_some()).map(|b| b.box_type.as_str()).collect();
+        let decoded: Vec<String> = all.iter().filter(|b| b.content.is_some() || b.itunes_content.is_some()).map(|b| b.box_type.to_string()).collect();
 
-        for expected in ["ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "url ", "stsd", "stts", "stsc", "stsz", "stco", "\u{a9}nam"]
+        for expected in ["ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "dref", "url ", "stsd", "stts", "stsc", "stsz", "stco", "meta", "\u{a9}nam"]
         {
-            assert!(decoded.contains(&expected), "'{}' was not decoded; decoded: {:?}", expected, decoded);
+            assert!(decoded.iter().any(|box_type| box_type == expected), "'{}' was not decoded; decoded: {:?}", expected, decoded);
         }
         assert!(session.report.diagnostics().is_empty(), "{:?}", session.report.diagnostics());
+    }
+
+    /// Builds a `dref` payload: FullBox header, declared entry count, then `entries`
+    fn dref_payload(declared: u32, entries: &[u8]) -> Vec<u8>
+    {
+        full_box_payload(0, 0, &[&declared.to_be_bytes()[..], entries].concat())
+    }
+
+    /// Builds a self-contained `url ` data entry
+    fn url_entry() -> Vec<u8>
+    {
+        isobmff_box(b"url ", &full_box_payload(0, 1, &[]))
+    }
+
+    #[test]
+    fn test_dref_prefix_is_decoded_and_entries_counted()
+    {
+        let entries = [url_entry(), isobmff_box(b"urn ", &full_box_payload(0, 0, b"name\0"))].concat();
+        let (boxes, session) = walk(&isobmff_box(b"dref", &dref_payload(2, &entries)));
+
+        assert!(matches!(&boxes[0].content, Some(IsobmffContent::DataReference(dref)) if dref.entry_count == 2));
+        assert_eq!(boxes[0].children.len(), 2);
+        assert_eq!(boxes[0].data.len(), 8);
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_dref_count_mismatch_is_malformed()
+    {
+        // Review probe dref-count: 99 declared entries, one present
+        let (boxes, session) = walk(&isobmff_box(b"dref", &dref_payload(99, &url_entry())));
+
+        assert_eq!(boxes[0].children.len(), 1);
+        assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "dref")]);
+        assert!(session.report.diagnostics()[0].message.contains("declares 99 entries but contains 1"));
+    }
+
+    #[test]
+    fn test_empty_dref_is_valid()
+    {
+        let (boxes, session) = walk(&isobmff_box(b"dref", &dref_payload(0, &[])));
+        assert!(boxes[0].children.is_empty());
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_short_container_prefixes_are_malformed_without_children()
+    {
+        for len in 0..8
+        {
+            let (boxes, session) = walk(&isobmff_box(b"dref", &[0; 8][..len]));
+            assert!(boxes[0].children.is_empty());
+            assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "dref")], "dref payload length {}", len);
+        }
+        for len in 0..6
+        {
+            let (_, session) = walk(&isobmff_box(b"ipro", &[0; 6][..len]));
+            assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "ipro")], "ipro payload length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_ipro_children_start_after_prefix()
+    {
+        // Review probe ipro-empty: FullBox header and a zero count, previously misread as a truncated child header
+        let (boxes, session) = walk(&isobmff_box(b"ipro", &[0; 6]));
+        assert!(matches!(&boxes[0].content, Some(IsobmffContent::ItemProtection(ipro)) if ipro.protection_count == 0));
+        assert!(session.report.diagnostics().is_empty());
+
+        let payload = [&[0, 0, 0, 0, 0, 1][..], &isobmff_box(b"sinf", &isobmff_box(b"frma", b"avc1"))].concat();
+        let (boxes, session) = walk(&isobmff_box(b"ipro", &payload));
+        assert_eq!(boxes[0].children[0].box_type, b"sinf");
+        assert_eq!(boxes[0].children[0].children[0].box_type, b"frma");
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_quicktime_meta_children_start_at_payload()
+    {
+        // Review probe meta-quicktime: hdlr directly inside meta, previously misaligned by four bytes
+        let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"mdta", &[0; 12], b"\0"].concat()));
+        let (boxes, session) = walk(&isobmff_box(b"meta", &hdlr));
+
+        assert!(matches!(boxes[0].content, Some(IsobmffContent::Meta(MetaBox::QuickTime))));
+        assert_eq!(boxes[0].children[0].box_type, b"hdlr");
+        assert!(boxes[0].children[0].content.is_some());
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_empty_meta_is_malformed()
+    {
+        // Review probe empty-meta: previously accepted without its FullBox header
+        let (_, session) = walk(&isobmff_box(b"meta", &[]));
+        assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "meta")]);
+    }
+
+    #[test]
+    fn test_uuid_user_type_is_part_of_header()
+    {
+        // Review probe uuid: the user type used to be dumped as payload
+        let user_type: Vec<u8> = (0..16).collect();
+        let (boxes, session) = walk(&isobmff_box(b"uuid", &[&user_type[..], b"abcd"].concat()));
+
+        assert_eq!(boxes[0].header_size, 24);
+        assert_eq!(boxes[0].user_type.map(|bytes| bytes.to_vec()), Some(user_type));
+        assert_eq!(boxes[0].data, b"abcd");
+        assert!(session.report.diagnostics().is_empty());
+        assert_eq!(format_uuid(&boxes[0].user_type.unwrap()), "00010203-0405-0607-0809-0a0b0c0d0e0f");
+    }
+
+    #[test]
+    fn test_extended_size_uuid_header_is_32_bytes()
+    {
+        let bytes = [raw_box_header(1, b"uuid", Some(36)), vec![7; 16], b"abcd".to_vec()].concat();
+        let (boxes, session) = walk(&bytes);
+
+        assert_eq!(boxes[0].header_size, 32);
+        assert_eq!(boxes[0].data, b"abcd");
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_truncated_uuid_user_type_is_malformed()
+    {
+        for user_type_len in 0..16
+        {
+            let (boxes, session) = walk(&isobmff_box(b"uuid", &vec![0; user_type_len]));
+            assert!(boxes.is_empty());
+            assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "uuid")], "user type length {}", user_type_len);
+        }
+    }
+
+    #[test]
+    fn test_binary_item_keys_stay_distinct()
+    {
+        let value = |text: &[u8]| isobmff_box(b"data", &[&[0, 0, 0, 1, 0, 0, 0, 0][..], text].concat());
+        let items = [isobmff_box(&[0, 0, 0, 1], &value(b"one")), isobmff_box(&[0, 0, 0, 2], &value(b"two"))].concat();
+        let (boxes, session) = walk(&isobmff_box(b"ilst", &items));
+
+        let types: Vec<String> = boxes[0].children.iter().map(|item| item.box_type.to_string()).collect();
+        assert_eq!(types, ["\\x00\\x00\\x00\\x01", "\\x00\\x00\\x00\\x02"]);
+        assert!(boxes[0].children.iter().all(|item| item.itunes_content.is_some()));
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_item_codes_outside_ilst_are_leaves()
+    {
+        // QuickTime user data text: 16-bit length, 16-bit language, text; not an iTunes item with children
+        let text = isobmff_box(b"\xA9nam", &[0, 5, 0x55, 0xC4, b'T', b'i', b't', b'l', b'e']);
+        let (boxes, session) = walk(&isobmff_box(b"udta", &text));
+
+        let item = &boxes[0].children[0];
+        assert!(item.is_container == false);
+        assert!(item.children.is_empty());
+        assert_eq!(item.data.len(), 9);
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_name_and_mean_use_itunes_layout_only_in_freeform_items()
+    {
+        let name = isobmff_box(b"name", &full_box_payload(0, 0, b"KEY"));
+        let freeform = isobmff_box(b"----", &[isobmff_box(b"mean", &full_box_payload(0, 0, b"com.apple.iTunes")), name.clone()].concat());
+
+        let (boxes, _) = walk(&isobmff_box(b"ilst", &freeform));
+        assert!(boxes[0].children[0].children.iter().all(|child| child.content.is_some()));
+
+        let (boxes, session) = walk(&isobmff_box(b"udta", &name));
+        assert!(boxes[0].children[0].content.is_none());
+        assert!(session.report.diagnostics().is_empty());
     }
 }

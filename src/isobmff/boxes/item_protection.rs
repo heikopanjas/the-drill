@@ -1,0 +1,40 @@
+use std::fmt;
+
+use crate::{Result, byte_reader::ByteReader};
+
+/// Item Protection Box (ipro) prefix: FullBox header and the number of protection scheme boxes that follow
+#[derive(Debug, Clone)]
+pub struct ItemProtectionBox
+{
+    pub version:          u8,
+    pub flags:            u32,
+    pub protection_count: u16
+}
+
+impl ItemProtectionBox
+{
+    /// Length of the prefix before the first `sinf` child
+    pub const PREFIX_LEN: usize = 6;
+
+    /// Parse the ipro prefix from the start of its payload
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if fewer than 6 bytes are available
+    pub fn parse(data: &[u8]) -> Result<Self>
+    {
+        let mut reader = ByteReader::new(data);
+        Ok(ItemProtectionBox { version: reader.u8()?, flags: reader.u24()?, protection_count: u16::from_be_bytes(reader.array()?) })
+    }
+}
+
+impl fmt::Display for ItemProtectionBox
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        writeln!(f, "Version: {}", self.version)?;
+        writeln!(f, "Flags: 0x{:06X}", self.flags)?;
+        writeln!(f, "Protection Count: {}", self.protection_count)?;
+        Ok(())
+    }
+}
