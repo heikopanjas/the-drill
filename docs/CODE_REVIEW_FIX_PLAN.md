@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) and step 15 (v3.14.1) done; dedicated fuzzing pass done (see the note after step 16); remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) and step 15 (v3.14.1) done; dedicated fuzzing pass done (see the note after step 16); step 16 (16b in v3.14.2) done; all steps complete. remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -900,7 +900,7 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   dissection and CLI flag semantics; measurements support performance changes.
   Depends on 03/04 for shared infrastructure. Apply the new conventions in every
   earlier step; this step closes remaining legacy gaps, not deferred compliance.
-- [ ] **16 — Documentation and release gates (F23/F26).** Sub-step status:
+- [x] **16 — Documentation and release gates (F23/F26).** Sub-step status:
   [x] 16a (early CI gates and README claims): `rust-toolchain.toml` pins
   `nightly-2026-10-31`; build CI covers `main`, `develop`, `feature/**` and pull
   requests, runs fmt and strict Clippy once and `cargo test --locked
@@ -908,8 +908,17 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   workflow adds a check job and per-OS tests before building and rejects tags
   that differ from the Cargo.toml version. README/AGENTS overclaims (complete
   compliance, streaming, MacRoman, frame flags) were replaced by measured
-  statements and a Current limitations section. [ ] 16b (tested capability
-  matrix, final docs). Original step text follows.
+  statements and a Current limitations section. [x] 16b (v3.14.2): README
+  output examples are produced by the binary and checked by `tests/readme.rs`
+  (which builds the example files and refreshes the examples with
+  `README_UPDATE=1`), including the `--help` text and a diagnostics example
+  with its exit status; the capability matrix lists every decoded and walked
+  box family and is checked against the dispatcher in both directions (it
+  found `keys` without a name); resource limits, remaining limitations,
+  toolchain notes and AGENTS.md's project structure are current. Making the
+  examples real also aligned the ID3v2 frame layout (content indented below
+  its frame line, CHAP/CTOC titles with `--dump`) and fixed the usage name for
+  renamed or Windows binaries. Original step text follows.
   **16 — Documentation and release gates (F23/F26).** Replace overclaims with
   a tested capability matrix, document resource/error policies, select toolchain
   strategy, and gate release commits on format/lint/tests across supported OSes.

@@ -263,22 +263,33 @@ impl Id3v2Frame
     }
 }
 
-impl fmt::Display for Id3v2Frame
+/// Displays the title line of a frame without a line break: its ID, description, size and format flags
+pub struct FrameTitle<'a>(pub &'a Id3v2Frame);
+
+impl fmt::Display for FrameTitle<'_>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
-        write!(f, "Frame: {} ({})", self.id, get_frame_description(&self.id))?;
-        write!(f, " - Size: {} bytes", self.size)?;
-
-        if self.flags != 0
+        let frame = self.0;
+        write!(f, "Frame: {} ({}) - Size: {} bytes", frame.id, get_frame_description(&frame.id), frame.size)?;
+        if frame.flags != 0
         {
-            write!(f, " - Flags: 0x{:04X}", self.flags)?;
-            let format = self.format.describe();
+            write!(f, " - Flags: 0x{:04X}", frame.flags)?;
+            let format = frame.format.describe();
             if format.is_empty() == false
             {
                 write!(f, " ({})", format.join(", "))?;
             }
         }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Id3v2Frame
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", FrameTitle(self))?;
 
         // Show detailed parsed content using the frame's own Display implementation
         if let Some(content) = &self.content

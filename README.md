@@ -19,9 +19,9 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 ### ISOBMFF Support
 
 - **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
-- **Descriptions for 270 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
+- **Descriptions for 271 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
 - **Validated decoders**: every decoder checks its complete layout for its version (for example 100 or 112 bytes for `mvhd`), reports unknown versions as unsupported, and reports defects that still allow decoding, such as a zero timescale or track ID, an invalid language code, an unterminated or non-UTF-8 string, or a partial brand or track ID, as malformed while showing the decoded fields
-- **Typed decoders for 92 box types**: ftyp, styp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, ctts, stsc, stsz, stz2, stco, co64, stss, elst, every track reference type inside `tref` (such as chap, hint, cdsc and tmcd), the fragment and index boxes mehd, trex, mfhd, tfhd, tfdt, trun, sidx, ssix, tfra, mfro, prft and emsg, the codec configurations avcC, hvcC, av1C, vpcC, esds (descriptor tree with the AAC AudioSpecificConfig), dac3, dec3, dOps, dfLa and alac, the visual properties pasp, clap, colr, btrt, mdcv and clli, the Common Encryption boxes frma, schm, tenc, pssh, senc, saiz and saio, the item boxes pitm, iinf, infe, iloc, iref, ipma, ispe, pixi, irot, imir, auxC, xml and bxml, the sample tables sdtp, stdp, padb, stsh, subs, sbgp and sgpd (roll, prol, rap, sync, tele and seig descriptions), the QuickTime and user data boxes gmin, tcmi, clef, prof, enof, chan, enda and cprt, QuickTime `udta` text atoms (UTF-8, or Mac OS Roman for Roman-script Mac language codes), iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
+- **Typed decoders for 87 box types**, plus sample entries, every track reference type, QuickTime user data text, iTunes `data` values and freeform names in their contexts; the [capability matrix](#capability-matrix) lists them
 - **Sample entries**: the children of `stsd` are decoded by the handler of their track: every entry of a video track has the visual layout and every entry of a sound track the audio layout (ISO, or QuickTime sound description version 0, 1 or 2), whatever its format code, and their configuration boxes are walked as children. `tx3g` and `wvtt` subtitle entries and QuickTime `tmcd` timecode entries are decoded too; entries of other formats show their data reference index and stay opaque
 - **Sample and edit tables**: every record is decoded and shown as totals plus the first 10 entries; `ctts` offsets are signed in version 1, `stz2` sizes are unpacked from 4, 8 or 16-bit fields, and `elst` media times are signed with -1 shown as an empty edit
 - **Track consistency checks**: after the walk, each sample table set is checked for matching sample counts across `stts`, `stsz`/`stz2`, `ctts`, `sdtp`, `stdp` and `padb`, sample groups whose `sbgp` stays within the samples and refers to existing `sgpd` descriptions (in fragments also the fragment-local ones), a chunk mapping in `stsc` that matches the chunk offsets, sync samples and description indexes in range, and chunk offsets inside the file
@@ -51,8 +51,8 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 
 ### Current limitations
 
-A November 2026 code review recorded the known gaps and the plan to close them in
-[docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). The most important ones today:
+A November 2026 code review and the fixes that followed are recorded in
+[docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). These gaps remain:
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
@@ -63,13 +63,14 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 
 ### Prerequisites
 
-- Rust 1.70+ (stable toolchain)
-- Cargo package manager
+- [rustup](https://rustup.rs) with Cargo. Inside the repository, rustup selects the nightly toolchain pinned in
+  `rust-toolchain.toml`, which development needs for formatting; the program itself also builds with stable Rust
+  (checked with 1.99)
 
 ### From Source
 
 ```bash
-git clone https://github.com/yourusername/the-drill.git
+git clone https://github.com/heikopanjas/the-drill.git
 cd the-drill
 cargo build --release
 ```
@@ -126,33 +127,67 @@ the-drill dissect --all --verbose --dump video.mp4
 
 ### Command Reference
 
+<!-- example -->
 ```text
-the-drill dissect [OPTIONS] <FILE>
+$ the-drill dissect --help
+Dissect and analyze media files
+
+Usage: the-drill dissect [OPTIONS] <FILE>
 
 Arguments:
-  <FILE>  Path to the media file to analyze (MP3, MP4, M4A, MOV, M4V, 3GP, etc.)
+  <FILE>
+          Path to the media file to analyze
 
 Options:
-  --header          Show only header information (ID3v2 header or ISOBMFF ftyp box)
-  --data            Show only data structures (ID3v2 frames or ISOBMFF boxes)
-  --all             Show both header and content (default if no options specified)
-  -v, --verbose     Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stz2, stco, co64, ctts, stss)
-  -d, --dump        Display hexdump of frame/box data for low-level analysis
-  --format <FORMAT> Dissect as this format instead of detecting it [possible values: id3v2.3, id3v2.4, isobmff]
-  --color <COLOR>   When to color the output [default: auto] [possible values: auto, always, never]
-  -h, --help        Print help
-  -V, --version     Print version
+      --header
+          Show only file header information
+
+      --data
+          Show only data structures (ID3v2 frames, ISOBMFF boxes)
+
+      --all
+          Show both header and data (default if no options specified)
+
+  -v, --verbose
+          Show verbose output including media data, free space and per-sample tables (sample tables, track runs, sample groups and encryption records)
+
+  -d, --dump
+          Show hexdump of frame/box data
+
+      --format <FORMAT>
+          Dissect as this format instead of detecting it
+
+          Possible values:
+          - id3v2.3: ID3v2.3 tag
+          - id3v2.4: ID3v2.4 tag
+          - isobmff: ISO Base Media File Format (MP4, MOV, M4A, ...)
+
+      --color <COLOR>
+          When to color the output
+
+          Possible values:
+          - auto:   Color streams that are terminals
+          - always: Always color
+          - never:  Never color
+
+          [default: auto]
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### Diagnostics and Exit Status
 
 The dissection is written to standard output. Problems are listed afterwards on standard error, one
-line each, with the path and offset of the affected box or frame:
+line each, with the path and offset of the affected box or frame. For a file with a truncated movie header and a
+sample table whose durations cover one sample more than it holds:
 
+<!-- example -->
 ```text
-✗ malformed 'moov/mvhd' at offset 0x00000024: 2-byte payload: Need 3 bytes at offset 1, only 1 remain
-! unsupported 'TYER' at offset 0x00000000: 'TYER' is not a valid ID3v2.4 frame ID (may be from ID3v2.3 or other version)
-! limit exceeded 'CHAP/CHAP/CHAP/CHAP/CHAP' at offset 0x00000000: Embedded frame depth limit of 4 reached; deeper sub-frames are not decoded
+$ the-drill dissect broken.mp4 > /dev/null; echo "exit status $?"
+✗ malformed 'moov/mvhd' at offset 0x00000020: 20-byte payload: Need 4 bytes at offset 20, only 0 remain
+✗ malformed 'moov/trak/mdia/minf/stbl' at offset 0x00000054: stts covers 4 samples, but the sample size table declares 3
+exit status 2
 ```
 
 - **malformed** (`✗`) - a known structure violates its specification; it is shown without (or with partial) decoded content
@@ -168,139 +203,270 @@ line each, with the path and offset of the affected box or frame:
 Diagnostics are reported regardless of the output selection: a malformed box hidden by `--header` or
 without `--verbose` still produces its diagnostic and exit status 2.
 
+### Resource Limits
+
+Every dissection runs within fixed limits, so a malformed or hostile file cannot make it run unbounded or exhaust
+memory. Reaching a limit is reported once as `limit exceeded`, and the content beyond it is not dissected:
+
+| Limit | Value |
+| --- | --- |
+| ISOBMFF box nesting depth | 32 levels |
+| ID3v2 frames embedded in CHAP/CTOC frames | 4 levels |
+| Boxes and frames per file | 1,000,000 |
+| Payload bytes kept for hexdumps per file | 256 MiB |
+| Largest payload a decoder reads | 64 MiB |
+| Hexdump bytes per box or frame | 4 KiB (128 bytes for images and attached pictures) |
+
+Declared sizes and counts are checked against the bytes actually present before anything is allocated, and records
+without fields (such as a track run without per-sample values) are counted rather than stored.
+
 ## Sample Output
+
+The examples below are produced by the current binary: `tests/readme.rs` builds the example files, runs each command
+and fails when the output differs (run it with `README_UPDATE=1` to refresh the examples after an output change).
 
 ### ID3v2 Analysis
 
+<!-- example -->
 ```text
-Analyzing file: samples/podcast.mp3
+$ the-drill dissect podcast.mp3
+Analyzing file: podcast.mp3
 Detected format: ID3v2.4 (ID3v2.4 Dissector)
+  Raw header bytes: [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x45]
+  Size bytes: [0x00, 0x00, 0x02, 0x45]
 
 ID3v2 Header Found:
   Version: 2.4.0
   Flags: 0x00
-  Tag Size: 15458392 bytes
-  INFO: Large tag size (> 10MB), possibly podcast with embedded chapter content
+  Tag Size: 325 bytes
+
+Dissecting ID3v2.4 tag (size: 325 bytes, flags: 0x00)...
+Successfully read 325 bytes of tag data
 
 ID3v2.4 Frames:
-    Frame offset 0x0000000A, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x2D] = 45, Flags: 0x0000
-    TIT2 (Title/songname/content description) - Size: 45 bytes
+    Frame offset 0x0000000A, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x1D] = 29, Flags: 0x0000
+    Frame: TIT2 (Title/songname/content description) - Size: 29 bytes
         Encoding: UTF-8
-        Value: "Episode 123: The Future of Technology"
+        Value: "Episode 42: Inside the Drill"
 
-    Frame offset 0x00000047, ID: [0x43, 0x48, 0x41, 0x50] = "CHAP", Size: [0x00, 0x05, 0x6C, 0xE3] = 355555, Flags: 0x0000
-    CHAP (Chapter frame) - Size: 355555 bytes
-        Element ID: "chapter_001"
+    Frame offset 0x00000031, ID: [0x54, 0x50, 0x45, 0x31] = "TPE1", Size: [0x00, 0x00, 0x00, 0x12] = 18, Flags: 0x0000
+    Frame: TPE1 (Lead performer(s)/Soloist(s)) - Size: 18 bytes
+        Encoding: UTF-8
+        Value: "The Drill Podcast"
+
+    Frame offset 0x0000004D, ID: [0x43, 0x4F, 0x4D, 0x4D] = "COMM", Size: [0x00, 0x00, 0x00, 0x1E] = 30, Flags: 0x0000
+    Frame: COMM (Comments) - Size: 30 bytes
+        Encoding: UTF-8
+        Language: "eng"
+        Text: "Show notes at example.com"
+
+    Frame offset 0x00000075, ID: [0x41, 0x50, 0x49, 0x43] = "APIC", Size: [0x00, 0x00, 0x00, 0x1E] = 30, Flags: 0x0000
+    Frame: APIC (Attached picture) - Size: 30 bytes
+        Encoding: ISO-8859-1
+        MIME type: image/jpeg
+        Picture type: 3 (Cover (front))
+        Description: "Cover"
+        Data size: 11 bytes
+
+    Frame offset 0x0000009D, ID: [0x43, 0x48, 0x41, 0x50] = "CHAP", Size: [0x00, 0x00, 0x00, 0x2B] = 43, Flags: 0x0000
+    Frame: CHAP (Chapter frame) - Size: 43 bytes
+        Element ID: "ch1"
         Time: 00:00:00.000 - 00:15:30.500 (duration: 00:15:30.500)
-        Sub-frames: 3 embedded frame(s)
+        Sub-frames: 1 embedded frame(s)
 
-            Frame: TIT2 (Title/songname/content description) - Size: 28 bytes
-                Encoding: UTF-8
-                Value: "Introduction"
+                Frame offset 0x000000BB, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x0D] = 13, Flags: 0x0000
+                Frame: TIT2 (Title/songname/content description) - Size: 13 bytes
+                    Encoding: UTF-8
+                    Value: "Introduction"
 
-            Frame: APIC (Attached picture) - Size: 342856 bytes
-                Encoding: UTF-8
-                MIME type: "image/jpeg"
-                Picture type: Cover (front)
-                Description: "Chapter 1 Cover"
-                Data size: 342825 bytes
+    Frame offset 0x000000D2, ID: [0x43, 0x48, 0x41, 0x50] = "CHAP", Size: [0x00, 0x00, 0x00, 0x28] = 40, Flags: 0x0000
+    Frame: CHAP (Chapter frame) - Size: 40 bytes
+        Element ID: "ch2"
+        Time: 00:15:30.500 - 00:30:00.000 (duration: 00:14:29.500)
+        Sub-frames: 1 embedded frame(s)
+
+                Frame offset 0x000000F0, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x0A] = 10, Flags: 0x0000
+                Frame: TIT2 (Title/songname/content description) - Size: 10 bytes
+                    Encoding: UTF-8
+                    Value: "Interview"
+
+    Frame offset 0x00000104, ID: [0x43, 0x54, 0x4F, 0x43] = "CTOC", Size: [0x00, 0x00, 0x00, 0x21] = 33, Flags: 0x0000
+    Frame: CTOC (Table of contents frame) - Size: 33 bytes
+        Element ID: "toc"
+        Flags: Top-level: true, Ordered: true
+        Child elements (2): [1] "ch1", [2] "ch2"
+        Sub-frames: 1 embedded frame(s)
+
+                Frame offset 0x0000011C, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x09] = 9, Flags: 0x0000
+                Frame: TIT2 (Title/songname/content description) - Size: 9 bytes
+                    Encoding: UTF-8
+                    Value: "Chapters"
+
+  Reached padding or end of frames at position 0x0000012F
 ```
 
 ### ISOBMFF Analysis
 
+Technical boxes such as `mdat` and the sample tables are hidden unless `--verbose` is given.
+
+<!-- example -->
 ```text
-Analyzing file: samples/podcast.m4a
-Detected format: ISO Base Media File Format (ISOBMFF Dissector)
+$ the-drill dissect clip.m4a
+Analyzing file: clip.m4a
+Detected format: ISOBMFF (ISO Base Media File Format Dissector)
 
-File Type Box (ftyp) Details:
-  Major Brand: M4A
-  Minor Version: 0
-  Compatible Brands: M4A , mp42, isom
+ISO Base Media File Format Header:
+Box at offset 0x00000000: 'ftyp' (File Type and Compatibility) - Size: 28 bytes
+    Major Brand: 'M4A '
+    Minor Version: 0
+    Compatible Brands: 'M4A ', 'mp42', 'isom'
 
-ISOBMFF Box Structure:
-    Box: ftyp (File Type Box) - Size: 32 bytes, Offset: 0x00000000
-    Box: free (Free Space) - Size: 8 bytes, Offset: 0x00000020
-    Box: mdat (Media Data) - Size: 88475392 bytes, Offset: 0x00000028
-        [Large mdat box - skipping data read for performance]
-    Box: moov (Movie Container) - Size: 12458 bytes, Offset: 0x05459A48
-        Box: mvhd (Movie Header) - Size: 108 bytes, Offset: 0x05459A50
-        Box: trak (Track Container) - Size: 5234 bytes, Offset: 0x05459ABC
-            Box: tkhd (Track Header) - Size: 92 bytes, Offset: 0x05459AC4
-            Box: mdia (Media Container) - Size: 5134 bytes, Offset: 0x05459B20
-                Box: mdhd (Media Header) - Size: 32 bytes, Offset: 0x05459B28
-                Box: hdlr (Handler Reference) - Size: 45 bytes, Offset: 0x05459B48
-                Box: minf (Media Information Container) - Size: 5049 bytes, Offset: 0x05459B75
-                    Box: smhd (Sound Media Header) - Size: 16 bytes, Offset: 0x05459B7D
-                    Box: dinf (Data Information Container) - Size: 36 bytes, Offset: 0x05459B8D
-                        Box: dref (Data Reference) - Size: 28 bytes, Offset: 0x05459B95
-                    Box: stbl (Sample Table Container) - Size: 4989 bytes, Offset: 0x05459BB1
-                        Box: stsd (Sample Description) - Size: 103 bytes, Offset: 0x05459BB9
-                        Box: stts (Time-to-Sample) - Size: 24 bytes, Offset: 0x05459C20
-                        Box: stsc (Sample-to-Chunk) - Size: 28 bytes, Offset: 0x05459C38
-        Box: udta (User Data Container) - Size: 2958 bytes, Offset: 0x0545A54C
-            Box: meta (Metadata Container) - Size: 2950 bytes, Offset: 0x0545A554
-                Box: hdlr (Handler Reference) - Size: 33 bytes, Offset: 0x0545A55C
-                Box: ilst (Item List Container) - Size: 2909 bytes, Offset: 0x0545A57D
-                    Box: ©nam (Name/Title) - Size: 45 bytes, Offset: 0x0545A585
-                    Box: ©ART (Artist) - Size: 32 bytes, Offset: 0x0545A5B2
-                    Box: ©alb (Album) - Size: 28 bytes, Offset: 0x0545A5D2
-                    Box: ©gen (Genre) - Size: 22 bytes, Offset: 0x0545A5EE
-                    Box: covr (Cover Art) - Size: 2734 bytes, Offset: 0x0545A604
+
+Box Structure:
+
+Box at offset 0x00000000: 'ftyp' (File Type and Compatibility) - Size: 28 bytes
+    Major Brand: 'M4A '
+    Minor Version: 0
+    Compatible Brands: 'M4A ', 'mp42', 'isom'
+Box at offset 0x0000001C: 'moov' (Movie Metadata Container) - Size: 738 bytes
+    Box at offset 0x00000024: 'mvhd' (Movie Header) - Size: 108 bytes
+        Version: 0
+        Creation Time: 3845318400 (Mac epoch)
+        Modification Time: 3845318400 (Mac epoch)
+        Timescale: 1000 units/second
+        Duration: 70 units (0.07 seconds)
+        Preferred Rate: 1.00
+        Preferred Volume: 1.00
+        Matrix: identity
+        Next Track ID: 2
+    Box at offset 0x00000090: 'trak' (Track Container) - Size: 448 bytes
+        Box at offset 0x00000098: 'tkhd' (Track Header) - Size: 92 bytes
+            Version: 0
+            Flags: 0x000003 (Track enabled: true, In movie: true, In preview: false)
+            Creation Time: 3845318400 (Mac epoch)
+            Modification Time: 3845318400 (Mac epoch)
+            Track ID: 1
+            Duration: 70 units
+            Layer: 0
+            Alternate Group: 0
+            Volume: 1.00
+            Matrix: identity
+            Width: 0.00 pixels
+            Height: 0.00 pixels
+        Box at offset 0x000000F4: 'mdia' (Media Container) - Size: 348 bytes
+            Box at offset 0x000000FC: 'mdhd' (Media Header) - Size: 32 bytes
+                Version: 0
+                Creation Time: 3845318400 (Mac epoch)
+                Modification Time: 3845318400 (Mac epoch)
+                Timescale: 44100 units/second
+                Duration: 3072 units (0.07 seconds)
+                Language: eng
+            Box at offset 0x0000011C: 'hdlr' (Handler Reference) - Size: 45 bytes
+                Version: 0
+                Handler Type: 'soun' (Audio Track)
+                Name: "SoundHandler"
+            Box at offset 0x00000149: 'minf' (Media Information) - Size: 263 bytes
+                Box at offset 0x00000151: 'smhd' (Sound Media Header) - Size: 16 bytes
+                    Version: 0
+                    Balance: 0.00 (0=center, -1=full left, 1=full right)
+                Box at offset 0x00000161: 'dinf' (Data Information) - Size: 36 bytes
+                    Box at offset 0x00000169: 'dref' (Data Reference) - Size: 28 bytes
+                        Version: 0
+                        Entry Count: 1
+                        Box at offset 0x00000179: 'url ' (Data Entry URL) - Size: 12 bytes
+                            Version: 0
+                            Flags: 0x000001
+                            Location: (data in same file)
+                Box at offset 0x00000185: 'stbl' (Sample Table) - Size: 203 bytes
+                    Box at offset 0x0000018D: 'stsd' (Sample Description) - Size: 91 bytes
+                        Version: 0
+                        Entry Count: 1
+                        Box at offset 0x0000019D: 'mp4a' (MPEG-4 Audio (codec in esds)) - Size: 75 bytes
+                            Data Reference Index: 1
+                            Version: 0
+                            Channels: 2
+                            Sample Size: 16 bits
+                            Sample Rate: 44100 Hz
+                            Box at offset 0x000001C1: 'esds' (MPEG-4 Elementary Stream Descriptor) - Size: 39 bytes
+                                Version: 0
+                                ES Descriptor: ES ID 1, priority 0
+                                  Decoder Config: object type 0x40 (MPEG-4 Audio), stream type 5
+                                    Buffer Size: 0 bytes, Max Bit Rate: 128000 bits/s, Average Bit Rate: 128000 bits/s
+                                    Decoder Specific Info: 2 bytes
+                                      Audio Object Type: 2 (AAC LC)
+                                      Sampling Frequency: 44100 Hz
+                                      Channel Configuration: 2
+                                  SL Config: predefined 2
+    Box at offset 0x00000250: 'udta' (User Data) - Size: 174 bytes
+        Box at offset 0x00000258: 'meta' (Metadata Container) - Size: 166 bytes
+            Layout: ISO FullBox (version 0, flags 0x000000)
+            Box at offset 0x00000264: 'hdlr' (Handler Reference) - Size: 33 bytes
+                Version: 0
+                Handler Type: 'mdir' (Metadata Directory)
+            Box at offset 0x00000285: 'ilst' (iTunes Metadata List) - Size: 121 bytes
+                Box at offset 0x0000028D: '©nam' (Name (iTunes)) - Size: 40 bytes
+                    Box at offset 0x00000295: 'data' (iTunes Metadata Data) - Size: 32 bytes
+                        Data Type: UTF-8
+                        Value: "Inside the Drill"
+                Box at offset 0x000002B5: '©ART' (Artist (iTunes)) - Size: 41 bytes
+                    Box at offset 0x000002BD: 'data' (iTunes Metadata Data) - Size: 33 bytes
+                        Data Type: UTF-8
+                        Value: "The Drill Podcast"
+                Box at offset 0x000002DE: 'trkn' (Track Number (iTunes)) - Size: 32 bytes
+                    Box at offset 0x000002E6: 'data' (iTunes Metadata Data) - Size: 24 bytes
+                        Data Type: Implicit
+                        Value: Track 42
 ```
 
 ### Header-Only Output
 
-```bash
-# ID3v2 file
-the-drill dissect --header podcast.mp3
-```
-
+<!-- example -->
 ```text
+$ the-drill dissect --header podcast.mp3
 Analyzing file: podcast.mp3
 Detected format: ID3v2.4 (ID3v2.4 Dissector)
+  Raw header bytes: [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x45]
+  Size bytes: [0x00, 0x00, 0x02, 0x45]
 
 ID3v2 Header Found:
   Version: 2.4.0
   Flags: 0x00
-  Tag Size: 15458392 bytes
-  INFO: Large tag size (> 10MB), possibly podcast with embedded chapter content
+  Tag Size: 325 bytes
 ```
 
-```bash
-# ISOBMFF file
-the-drill dissect --header podcast.m4a
-```
-
+<!-- example -->
 ```text
-Analyzing file: podcast.m4a
-Detected format: ISO Base Media File Format (ISOBMFF Dissector)
+$ the-drill dissect --header clip.m4a
+Analyzing file: clip.m4a
+Detected format: ISOBMFF (ISO Base Media File Format Dissector)
 
-File Type Box (ftyp) Details:
-  Major Brand: M4A
-  Minor Version: 0
-  Compatible Brands: M4A , mp42, isom
+ISO Base Media File Format Header:
+Box at offset 0x00000000: 'ftyp' (File Type and Compatibility) - Size: 28 bytes
+    Major Brand: 'M4A '
+    Minor Version: 0
+    Compatible Brands: 'M4A ', 'mp42', 'isom'
 ```
 
 ### Hexdump Output
 
-```bash
-# Display hexdump of frame/box data
-the-drill dissect --dump --data song.mp3
-```
-
+<!-- example -->
 ```text
+$ the-drill dissect --data --dump song.mp3
 Analyzing file: song.mp3
 Detected format: ID3v2.3 (ID3v2.3 Dissector)
 
+Dissecting ID3v2.3 tag (size: 29 bytes, flags: 0x00)...
+Successfully read 29 bytes of tag data
+
 ID3v2.3 Frames:
-    Frame offset 0x0000000A, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x1A] = 26, Flags: 0x0000
-    TIT2 (Title/songname/content description) - Size: 26 bytes
-        Encoding: UTF-8
+    Frame offset 0x0000000A, ID: [0x54, 0x49, 0x54, 0x32] = "TIT2", Size: [0x00, 0x00, 0x00, 0x13] = 19, Flags: 0x0000
+    Frame: TIT2 (Title/songname/content description) - Size: 19 bytes
+        Encoding: ISO-8859-1
         Value: "Amazing Song Title"
 
-Hexdump:
-00000000  01 41 6D 61 7A 69 6E 67  20 53 6F 6E 67 20 54 69  .Amazing Song Ti
-00000010  74 6C 65 00                                       tle.
+        Raw data:
+        00000014  00 41 6D 61 7A 69 6E 67  20 53 6F 6E 67 20 54 69  |.Amazing Song Ti|
+        00000024  74 6C 65                                          |tle             |
 ```
 
 ## Supported Formats
@@ -319,19 +485,45 @@ Hexdump:
 - **M4V** - MPEG-4 Video files
 - **MOV** - QuickTime Movie files
 - **3GP** - 3GPP multimedia files
-- **Other ISOBMFF variants** - Files whose first box is `ftyp` with a recognized major brand
+- **Other ISOBMFF variants** - HEIF/HEIC and AVIF images, CMAF and DASH segments, and other files whose first boxes are ISOBMFF, whatever their brand
 
-### Box Types Recognized
+### Capability Matrix
 
-Recognized boxes are named and walked; see [Current limitations](#current-limitations) for how much of their content is decoded.
+How far each ISOBMFF box is understood. **Decoded** boxes have typed decoders that validate their layout and report
+defects; **Children walked** containers are checked for valid child sizes, and their children are dissected; all other
+of the 271 named box types are shown with their name and size, and their payload as raw data with `--dump`. A unit test
+checks this table against the decoders.
 
-- **Container boxes** - moov, trak, mdia, minf, stbl, meta, ilst, and 10+ more
-- **Standard boxes** - 80+ boxes from ISO/IEC 14496-12 specification
-- **iTunes metadata** - 50+ iTunes-specific boxes (©nam, ©ART, ©alb, etc.)
-- **Codec boxes** - H.264, HEVC, VP8/9, AV1, AAC, Opus, FLAC, ALAC, DTS, Dolby
-- **Subtitle boxes** - 3GPP timed text, WebVTT, CEA-608/708
-- **Protection boxes** - DRM and encryption boxes (sinf, encv, enca)
-- **Streaming boxes** - DASH and adaptive streaming boxes
+<!-- capability-matrix:start -->
+| Family | Boxes | Support |
+| --- | --- | --- |
+| File and segment type | `ftyp` `styp` | Decoded |
+| Movie and track headers | `mvhd` `tkhd` `mdhd` `hdlr` `vmhd` `smhd` `nmhd` `elst` | Decoded |
+| Data references | `dref` `url ` `urn ` | Decoded |
+| Sample tables | `stsd` `stts` `ctts` `stsc` `stsz` `stz2` `stco` `co64` `stss` | Decoded |
+| Advanced sample tables and groups | `sdtp` `stdp` `padb` `stsh` `subs` `sbgp` `sgpd` | Decoded |
+| Sample entries (by track handler, or by format code without one) | `avc1` `avc2` `avc3` `avc4` `hvc1` `hev1` `dvh1` `dvhe` `dva1` `dvav` `av01` `vp08` `vp09` `mp4v` `s263` `encv` `mjp2` `jpeg` `apch` `apcn` `apcs` `apco` `ap4h` `ap4x` `mp4a` `enca` `ac-3` `ec-3` `Opus` `fLaC` `alac` `samr` `sawb` `lpcm` `sowt` `twos` `ipcm` `fpcm` `dtsc` `dtsh` `dtsl` `dtse` `.mp3` `mp3 ` `tx3g` `wvtt` `tmcd` | Decoded inside `stsd` |
+| Codec configuration | `avcC` `hvcC` `av1C` `vpcC` `esds` `dac3` `dec3` `dOps` `dfLa` | Decoded |
+| ALAC configuration | `alac` | Decoded inside audio sample entries |
+| Visual properties | `pasp` `clap` `colr` `btrt` `mdcv` `clli` | Decoded |
+| Fragments | `mehd` `trex` `mfhd` `tfhd` `tfdt` `trun` | Decoded |
+| Indexes and events | `sidx` `ssix` `tfra` `mfro` `prft` `emsg` | Decoded |
+| Common Encryption | `frma` `schm` `tenc` `pssh` `senc` `saiz` `saio` | Decoded |
+| Items (HEIF, AVIF) | `pitm` `iinf` `infe` `iloc` `iref` `ipma` `ispe` `pixi` `irot` `imir` `auxC` `xml ` `bxml` | Decoded |
+| Item protection | `ipro` | Decoded |
+| Metadata containers and keys | `meta` `keys` | Decoded |
+| iTunes metadata values | `data` | Decoded inside `ilst` items |
+| iTunes freeform names | `mean` `name` | Decoded inside `----` items |
+| Track references (any type) | `chap` `hint` `cdsc` `tmcd` `sync` `scpt` `ssrc` `subt` `thmb` `auxl` `vdep` `forc` `folw` | Decoded inside `tref` |
+| QuickTime user data text | `©nam` `©ART` `©alb` `©day` `©cmt` `©des` `©too` | Decoded inside `udta` |
+| QuickTime media and user data | `cprt` `gmin` `tcmi` `clef` `prof` `enof` `chan` `enda` | Decoded |
+| QuickTime timecode media information | `tmcd` | Children walked inside `gmhd` |
+| Containers | `moov` `trak` `edts` `mdia` `minf` `dinf` `stbl` `mvex` `moof` `traf` `mfra` `sinf` `rinf` `udta` `tref` `ilst` `trgr` `grpl` `schi` `wave` `iprp` `ipco` `gmhd` `tapt` | Children walked |
+<!-- capability-matrix:end -->
+
+Every child of `ilst` is an iTunes metadata item whose `data` values are decoded, whatever its type code. Media data
+(`mdat`), free space and boxes not listed above, such as `idat` contents, `uuid` extensions and QuickTime text media
+headers, are shown without decoding.
 
 ## Technical Details
 
@@ -342,7 +534,7 @@ Recognized boxes are named and walked; see [Current limitations](#current-limita
 - **Bounded Memory** - Payloads are read only when decoded or dumped, and a per-file budget limits nesting depth, box count, decoded payload size and retained dump bytes
 - **Robustness Tested** - Property-based tests and fuzzing check that malformed input never panics
 - **Hierarchical Module Structure** - Separate `id3v2/` and `isobmff/` module trees with frame/box type modules
-- **"One Struct Per File"** - Clean separation of concerns following Rust best practices
+- **One component per file** - Each file holds one struct, trait or box family with its record types
 
 ### Frame Types Supported
 
@@ -361,8 +553,10 @@ Implemented against these specifications. Conformance is partial; see [Current l
 - **ID3v2.3** - Tag header, extended header, frame headers and tag-level unsynchronisation
 - **ID3v2.4** - Synchsafe sizes, extended header, frame headers and tag-level unsynchronisation
 - **ID3v2 Chapter Addendum** - CHAP and CTOC frames with embedded sub-frames
-- **ISO/IEC 14496-12** - Box structure and the decoded box types listed above
-- **iTunes Metadata** - `ilst` items with typed `data` values (first value only); the `©` prefix byte is displayed as `©`
+- **ISO/IEC 14496-12** - Box structure and the decoded box types in the [capability matrix](#capability-matrix)
+- **ISO/IEC 14496-15, ISO/IEC 23001-7 (Common Encryption), ISO/IEC 23008-12 (HEIF)** - Codec configurations, encryption and item boxes as listed in the capability matrix
+- **QuickTime File Format** - QuickTime metadata, sound descriptions, timecode tracks and track aperture boxes as listed in the capability matrix
+- **iTunes Metadata** - `ilst` items with every typed `data` value, `mdta` items resolved through `keys`, and freeform `----` items; the `©` prefix byte is displayed as `©`
 
 ## Development
 
@@ -425,8 +619,8 @@ fixing it.
 - Follow Rust best practices and idioms
 - Maintain cross-platform compatibility
 - Use "dissect" terminology instead of "parse"
-- Add comprehensive diagnostic output
-- Update documentation for new features
+- Report problems as diagnostics with their box or frame path and offset
+- Update documentation for new features; README examples and the capability matrix are checked by tests
 
 ## License
 

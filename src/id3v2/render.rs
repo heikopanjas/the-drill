@@ -7,7 +7,7 @@ use crate::{
     cli::DissectOptions,
     hexdump::HexDump,
     id3v2::{
-        frame::{Id3v2Frame, Id3v2FrameContent},
+        frame::{FrameTitle, Id3v2Frame, Id3v2FrameContent},
         frames::chapter::format_timestamp,
         tag::{FLAG_EXPERIMENTAL, FLAG_EXTENDED_HEADER, FLAG_FOOTER, FLAG_UNSYNCHRONISATION, Id3v2Tag, Id3v2TagBody},
         tools::{EmbeddedFrameHeading, FrameHeaderLine}
@@ -143,53 +143,59 @@ fn render_frame(frame: &Id3v2Frame, options: &DissectOptions, out: &mut dyn Writ
 {
     if options.show_dump == false
     {
-        write!(out, "    {}", frame)?;
+        write!(out, "{}", Indented { content: frame, indent: "    " })?;
         return Ok(());
     }
 
+    // With dumps, every frame shows its raw data after its content, and embedded frames show their own
+    writeln!(out, "    {}", FrameTitle(frame))?;
     match &frame.content
     {
         | Some(Id3v2FrameContent::Chapter(chapter)) =>
         {
-            writeln!(out, "    Element ID: \"{}\"", Printable(&chapter.element_id))?;
+            writeln!(out, "        Element ID: \"{}\"", Printable(&chapter.element_id))?;
             writeln!(
                 out,
-                "    Time: {} - {} (duration: {})",
+                "        Time: {} - {} (duration: {})",
                 format_timestamp(chapter.start_time),
                 format_timestamp(chapter.end_time),
                 format_timestamp(chapter.duration())
             )?;
             if chapter.has_byte_offsets() == true
             {
-                writeln!(out, "    Byte offsets: {} - {}", chapter.start_offset, chapter.end_offset)?;
+                writeln!(out, "        Byte offsets: {} - {}", chapter.start_offset, chapter.end_offset)?;
             }
-            render_raw_data(frame, "    ", out)?;
+            writeln!(out)?;
+            render_raw_data(frame, "        ", out)?;
             render_sub_frames(&chapter.sub_frames, out)
         }
         | Some(Id3v2FrameContent::TableOfContents(toc)) =>
         {
-            writeln!(out, "    Element ID: \"{}\"", Printable(&toc.element_id))?;
+            writeln!(out, "        Element ID: \"{}\"", Printable(&toc.element_id))?;
             if toc.top_level == true
             {
-                writeln!(out, "    Flags: Top-level TOC")?;
+                writeln!(out, "        Flags: Top-level TOC")?;
             }
             if toc.ordered == true
             {
-                writeln!(out, "    Flags: Ordered")?;
+                writeln!(out, "        Flags: Ordered")?;
             }
             if toc.child_element_ids.is_empty() == false
             {
                 let children: Vec<String> = toc.child_element_ids.iter().enumerate().map(|(i, id)| format!("[{}] \"{}\"", i + 1, Printable(id))).collect();
-                writeln!(out, "    Child elements ({}): {}", toc.child_element_ids.len(), children.join(", "))?;
+                writeln!(out, "        Child elements ({}): {}", toc.child_element_ids.len(), children.join(", "))?;
             }
-            render_raw_data(frame, "    ", out)?;
+            writeln!(out)?;
+            render_raw_data(frame, "        ", out)?;
             render_sub_frames(&toc.sub_frames, out)
         }
-        | _ =>
+        | Some(content) =>
         {
-            write!(out, "    {}", frame)?;
-            render_raw_data(frame, "    ", out)
+            write!(out, "{}", Indented { content, indent: "        " })?;
+            writeln!(out)?;
+            render_raw_data(frame, "        ", out)
         }
+        | None => render_raw_data(frame, "        ", out)
     }
 }
 
@@ -232,6 +238,7 @@ fn render_embedded_frame(frame: &Id3v2Frame, indent: &str, out: &mut dyn Write) 
     if let Some(content) = &frame.content
     {
         write!(out, "{}", Indented { content, indent: &content_indent })?;
+        writeln!(out)?;
     }
     render_raw_data(frame, &content_indent, out)
 }
@@ -241,11 +248,11 @@ fn render_sub_frames(sub_frames: &[Id3v2Frame], out: &mut dyn Write) -> Result<(
 {
     if sub_frames.is_empty() == false
     {
-        writeln!(out, "    Sub-frames: {} embedded frame(s)", sub_frames.len())?;
+        writeln!(out, "        Sub-frames: {} embedded frame(s)", sub_frames.len())?;
         writeln!(out)?;
         for sub_frame in sub_frames
         {
-            render_embedded_frame(sub_frame, "        ", out)?;
+            render_embedded_frame(sub_frame, "            ", out)?;
         }
     }
     Ok(())

@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.14.2, tested readme examples and capability matrix, 18:47 CET)
+
+- readme output examples are now produced by the binary: tests/readme.rs builds the example files, runs every command after an example marker and compares the output; README_UPDATE=1 refreshes them
+- added a capability matrix to the readme that a unit test checks against the dispatcher, a resource limits section, and corrected installation, limitation and specification notes
+- id3v2 frame content is indented below its frame line, chap and ctoc frames show their title with --dump, and a blank line separates decoded content from raw data in every layout
+- the usage line always names the program the-drill, also for renamed and windows binaries; the --verbose help describes the hidden boxes instead of an outdated list; the keys box has a description
+- rationale: step 16b of the review fix plan, which completes the plan; examples and capabilities can no longer drift from the code
+- version bump: 3.14.1 to 3.14.2 (PATCH - documentation, output layout and help text corrections)
+
 ### 2026-11-06 (v3.14.1, dedicated fuzzing pass, 18:38 CET)
 
 - ran all three fuzz targets for 30 minutes each with four workers (40 million isobmff, 29 million any-format and 85 million id3v2 inputs): no crash, timeout or out-of-memory

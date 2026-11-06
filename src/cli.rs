@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
-#[command(name = "the-drill")]
+#[command(name = "the-drill", bin_name = "the-drill")]
 #[command(about = "A versatile media file analysis tool")]
 #[command(version)]
 pub struct Cli
@@ -38,7 +38,8 @@ pub struct DissectArgs
     #[arg(long)]
     pub all: bool,
 
-    /// Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stco, ctts)
+    /// Show verbose output including media data, free space and per-sample tables (sample tables, track runs, sample
+    /// groups and encryption records)
     #[arg(long, short)]
     pub verbose: bool,
 

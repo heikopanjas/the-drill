@@ -189,6 +189,7 @@ pub fn get_box_description(box_type: &FourCc) -> &'static str
         | b"aART" => "Album Artist (iTunes)",
         | b"----" => "Custom iTunes Metadata",
         | b"ilst" => "iTunes Metadata List",
+        | b"keys" => "Metadata Item Keys",
         | b"mean" => "iTunes Metadata Mean",
         | b"data" => "iTunes Metadata Data",
         | b"keyw" => "Keywords",

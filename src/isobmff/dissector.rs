@@ -1054,6 +1054,121 @@ mod tests
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Unsupported, "mdia/minf/stbl/stsd/mp4a")]);
     }
 
+    /// Returns the box types named in the description table of box.rs
+    fn named_box_types() -> Vec<FourCc>
+    {
+        let source = include_str!("box.rs");
+        let table = &source[source.find("pub fn get_box_description").expect("description table")..];
+        let mut types = Vec::new();
+        let mut rest = table;
+        while let Some(start) = rest.find("b\"")
+        {
+            let literal = &rest[start + 2..];
+            let end = literal.find('"').expect("unterminated literal");
+            let text = &literal[..end];
+            let bytes: Vec<u8> = match text.strip_prefix("\\x")
+            {
+                | Some(escaped) => [&[u8::from_str_radix(&escaped[..2], 16).unwrap()][..], &escaped.as_bytes()[2..]].concat(),
+                | None => text.as_bytes().to_vec()
+            };
+            if let Ok(code) = <[u8; 4]>::try_from(bytes.as_slice()) &&
+                types.contains(&FourCc(code)) == false
+            {
+                types.push(FourCc(code));
+            }
+            rest = &literal[end + 1..];
+        }
+        types
+    }
+
+    /// Converts a backticked code of the README matrix, which shows the byte 0xA9 as `©`, into a FourCc
+    fn readme_code(code: &str) -> FourCc
+    {
+        let bytes: Vec<u8> = code
+            .chars()
+            .map(|character| {
+                if character == '©'
+                {
+                    0xA9
+                }
+                else
+                {
+                    character as u8
+                }
+            })
+            .collect();
+        FourCc(<[u8; 4]>::try_from(bytes.as_slice()).unwrap_or_else(|_| panic!("'{}' is not a four-character code", code)))
+    }
+
+    /// Returns a scope whose parent is `parent_type` of `parent_kind`
+    fn scope_in(parent_type: Option<&[u8; 4]>, parent_kind: Option<ContainerKind>) -> Scope<'static>
+    {
+        Scope {
+            path: "",
+            parent_type: parent_type.map(|code| FourCc(*code)),
+            parent_kind,
+            depth: 1,
+            track: TrackContext { handler: None, stsd_version: 0 }
+        }
+    }
+
+    #[test]
+    fn test_readme_capability_matrix_matches_the_dispatcher()
+    {
+        let readme = include_str!("../../README.md");
+        let start = readme.find("<!-- capability-matrix:start -->").expect("matrix start marker");
+        let end = readme.find("<!-- capability-matrix:end -->").expect("matrix end marker");
+        let mut decoded = Vec::new();
+        let mut walked = Vec::new();
+        for row in readme[start..end].lines().filter(|line| line.starts_with("| ")).skip(1)
+        {
+            let columns: Vec<&str> = row.split(" | ").collect();
+            let codes: Vec<FourCc> = columns[1].split('`').skip(1).step_by(2).map(readme_code).collect();
+            let support = columns[2].trim_end_matches(" |").trim();
+            for code in codes
+            {
+                let ok = match support
+                {
+                    | "Decoded" =>
+                    {
+                        decoded.push(code);
+                        true
+                    }
+                    | "Children walked" =>
+                    {
+                        walked.push(code);
+                        true
+                    }
+                    | "Decoded inside `stsd`" => sample_entry_kind(&code, None, 0).is_some(),
+                    | "Decoded inside audio sample entries" =>
+                        IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"alac"), Some(ContainerKind::AudioSampleEntry { stsd_version: 0 }))).is_some(),
+                    | "Decoded inside `ilst` items" => IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"\xA9nam"), Some(ContainerKind::MetadataItem))).is_some(),
+                    | "Decoded inside `----` items" => IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"----"), Some(ContainerKind::MetadataItem))).is_some(),
+                    | "Decoded inside `tref`" => IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"tref"), Some(ContainerKind::Plain))).is_some(),
+                    | "Decoded inside `udta`" => IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"udta"), Some(ContainerKind::Plain))).is_some(),
+                    | "Children walked inside `gmhd`" => ContainerKind::of(&code, Some(&FourCc(*b"gmhd"))) == Some(ContainerKind::Plain),
+                    | other => panic!("unknown support level '{}' in row: {}", other, row)
+                };
+                assert!(ok == true, "'{}' is listed as '{}' but is not handled that way", code, support);
+            }
+        }
+
+        // In any context, the decoded and walked boxes must be exactly those the matrix lists
+        let top = scope_in(None, None);
+        let named = named_box_types();
+        let actually_decoded: Vec<&FourCc> = named
+            .iter()
+            .filter(|code| IsobmffDissector::leaf_decoder(code, &top).is_some() || matches!(ContainerKind::of(code, None), Some(kind) if kind != ContainerKind::Plain))
+            .collect();
+        let actually_walked: Vec<&FourCc> = named.iter().filter(|code| ContainerKind::of(code, None) == Some(ContainerKind::Plain)).collect();
+        let missing: Vec<String> = actually_decoded.iter().filter(|code| decoded.contains(code) == false).map(|code| code.to_string()).collect();
+        let extra: Vec<String> = decoded.iter().filter(|code| actually_decoded.contains(code) == false).map(FourCc::to_string).collect();
+        assert!(missing.is_empty() == true && extra.is_empty() == true, "decoded but not listed: {:?}; listed but not decoded: {:?}", missing, extra);
+        let missing: Vec<String> = actually_walked.iter().filter(|code| walked.contains(code) == false).map(|code| code.to_string()).collect();
+        let extra: Vec<String> = walked.iter().filter(|code| actually_walked.contains(code) == false).map(FourCc::to_string).collect();
+        assert!(missing.is_empty() == true && extra.is_empty() == true, "walked but not listed: {:?}; listed but not walked: {:?}", missing, extra);
+    }
+
     /// Builds a `dref` payload: FullBox header, declared entry count, then `entries`
     fn dref_payload(declared: u32, entries: &[u8]) -> Vec<u8>
     {
