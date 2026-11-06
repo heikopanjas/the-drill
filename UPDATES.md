@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.3, id3v2.4 extended header offset, 14:20 CET)
+
+- fixed f18: the id3v2.4 extended header size already includes its own size field, so frames now start at that size instead of four bytes later
+- validated the v2.4 minimum size of 6 and the single flag byte, and bounds-checked both versions; v2.3 keeps its size-excludes-itself rule
+- moved each version's offset calculation into a testable helper and added 6 tests, including the review's id3-ext probe
+- rationale: tags with an extended header lost their first frame without any diagnostic
+- version bump: 3.0.2 to 3.0.3 (PATCH - bug fix)
+
 ### 2026-11-06 (v3.0.2, id3v2 utf-16 terminator alignment, 14:05 CET)
 
 - fixed f17: utf-16 null terminators are only recognized on two-byte boundaries counted from the string start, so txxx, wxxx, comm, uslt and apic descriptions no longer split at the wrong byte

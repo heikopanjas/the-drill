@@ -1,8 +1,11 @@
 use std::{fs::File, io::Read};
 
+use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
 
 use crate::{
+    Result,
+    byte_reader::ByteReader,
     cli::DissectOptions,
     id3v2::{frame::Id3v2Frame, tools::*},
     media_dissector::MediaDissector
@@ -79,6 +82,34 @@ impl MediaDissector for Id3v24Dissector
     {
         "ID3v2.4 Dissector"
     }
+}
+
+/// Returns the offset of the first frame after the ID3v2.4 extended header at the start of `buffer`
+///
+/// The ID3v2.4 size is a synchsafe integer covering the whole extended header including the size field itself, so
+/// it is at least 6 bytes: size (4), number of flag bytes (always 1), and the extended flags.
+///
+/// # Errors
+///
+/// Returns an error if the header is truncated, smaller than 6 bytes, declares a flag byte count other than 1, or
+/// extends beyond the tag
+fn extended_header_end(buffer: &[u8]) -> Result<usize>
+{
+    let mut reader = ByteReader::new(buffer);
+    let size = decode_synchsafe_int(reader.bytes(4)?) as usize;
+    let flag_byte_count = reader.u8()?;
+
+    if size < 6
+    {
+        return Err(anyhow!("Extended header size {} is below the 6-byte minimum", size));
+    }
+    if flag_byte_count != 1
+    {
+        return Err(anyhow!("Extended header declares {} flag bytes, ID3v2.4 requires 1", flag_byte_count));
+    }
+    reader.skip(size - 5).with_context(|| format!("Extended header size {} exceeds the tag", size))?;
+
+    Ok(size)
 }
 
 /// Dissect an ID3v2.4 file from the beginning with specific options
@@ -213,25 +244,19 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
         // Extended header flag
         println!("Extended header flag set, parsing...");
 
-        if buffer.len() >= 4
+        match extended_header_end(&buffer)
         {
-            // ID3v2.4 uses synchsafe integers for extended header size
-            let extended_size = decode_synchsafe_int(&buffer[0..4]);
-            frame_start = 4 + extended_size as usize;
-
-            println!("  Extended header size: {} bytes", extended_size);
-            println!("  Frame data starts at offset: {}", frame_start);
-
-            if frame_start > buffer.len()
+            | Ok(end) =>
             {
-                println!("  {}", "ERROR: Extended header size exceeds buffer length".bright_red());
-                return Err("Invalid extended header size".into());
+                frame_start = end;
+                println!("  Extended header size: {} bytes", end);
+                println!("  Frame data starts at offset: {}", frame_start);
             }
-        }
-        else
-        {
-            println!("  {}", "ERROR: Buffer too small to read extended header size".bright_red());
-            return Err("Buffer too small for extended header".into());
+            | Err(e) =>
+            {
+                println!("  {}", format!("ERROR: Invalid extended header: {:#}", e).bright_red());
+                return Err(e.into());
+            }
         }
     }
 
@@ -473,4 +498,53 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_extended_header_size_includes_itself()
+    {
+        // Review probe id3-ext: a 6-byte extended header is followed directly by TIT2
+        let buffer = [0x00, 0x00, 0x00, 0x06, 0x01, 0x00, b'T', b'I', b'T', b'2'];
+        assert_eq!(extended_header_end(&buffer).unwrap(), 6);
+    }
+
+    #[test]
+    fn test_extended_header_size_is_synchsafe()
+    {
+        let mut buffer = vec![0x00, 0x00, 0x01, 0x00, 0x01, 0x00];
+        buffer.resize(128, 0);
+        assert_eq!(extended_header_end(&buffer).unwrap(), 128);
+    }
+
+    #[test]
+    fn test_extended_header_invalid_layouts_error()
+    {
+        let valid = [0x00, 0x00, 0x00, 0x06, 0x01, 0x00];
+        for len in 0..5
+        {
+            assert!(extended_header_end(&valid[..len]).is_err(), "length {} must be rejected", len);
+        }
+        assert!(extended_header_end(&valid[..5]).is_err());
+        assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x05, 0x01, 0x00]).is_err());
+        assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x06, 0x02, 0x00]).is_err());
+        assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x07, 0x01, 0x00]).is_err());
+    }
+
+    #[test]
+    fn test_parse_frame_after_extended_header()
+    {
+        let mut buffer = vec![0x00, 0x00, 0x00, 0x06, 0x01, 0x00];
+        buffer.extend(b"TIT2");
+        buffer.extend([0x00, 0x00, 0x00, 0x06, 0x00, 0x00]);
+        buffer.extend(b"\x03hello");
+
+        let frame = parse_id3v2_4_frame(&buffer, extended_header_end(&buffer).unwrap()).unwrap();
+        assert_eq!(frame.id, "TIT2");
+        assert_eq!(frame.get_text(), Some("hello"));
+    }
 }

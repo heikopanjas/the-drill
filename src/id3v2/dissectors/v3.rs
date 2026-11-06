@@ -1,8 +1,11 @@
 use std::{fs::File, io::Read};
 
+use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
 
 use crate::{
+    Result,
+    byte_reader::ByteReader,
     cli::DissectOptions,
     id3v2::{frame::Id3v2Frame, tools::*},
     media_dissector::MediaDissector
@@ -80,6 +83,28 @@ impl MediaDissector for Id3v23Dissector
     {
         "ID3v2.3 Dissector"
     }
+}
+
+/// Returns the offset of the first frame after the ID3v2.3 extended header at the start of `buffer`
+///
+/// The ID3v2.3 size excludes the 4-byte size field itself and is at least 6 bytes: extended flags (2) and the
+/// padding size (4), plus 4 more when a CRC is present.
+///
+/// # Errors
+///
+/// Returns an error if the size field is truncated, smaller than 6 bytes, or extends beyond the tag
+fn extended_header_end(buffer: &[u8]) -> Result<usize>
+{
+    let mut reader = ByteReader::new(buffer);
+    let size = reader.u32()? as usize;
+
+    if size < 6
+    {
+        return Err(anyhow!("Extended header size {} is below the 6-byte minimum", size));
+    }
+    reader.skip(size).with_context(|| format!("Extended header size {} exceeds the tag", size))?;
+
+    Ok(4 + size)
 }
 
 /// Dissect an ID3v2.3 file from the beginning with specific options
@@ -210,25 +235,19 @@ pub fn dissect_id3v2_3_with_options(file: &mut File, tag_size: u32, flags: u8, o
         // Extended header flag
         println!("Extended header flag set, parsing...");
 
-        if buffer.len() >= 4
+        match extended_header_end(&buffer)
         {
-            // ID3v2.3 uses regular big-endian integer for extended header size
-            let extended_size = u32::from_be_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]);
-            frame_start = 4 + extended_size as usize;
-
-            println!("  Extended header size: {} bytes", extended_size);
-            println!("  Frame data starts at offset: {}", frame_start);
-
-            if frame_start > buffer.len()
+            | Ok(end) =>
             {
-                println!("  {}", "ERROR: Extended header size exceeds buffer length".bright_red());
-                return Err("Invalid extended header size".into());
+                frame_start = end;
+                println!("  Extended header size: {} bytes", end - 4);
+                println!("  Frame data starts at offset: {}", frame_start);
             }
-        }
-        else
-        {
-            println!("  {}", "ERROR: Buffer too small to read extended header size".bright_red());
-            return Err("Buffer too small for extended header".into());
+            | Err(e) =>
+            {
+                println!("  {}", format!("ERROR: Invalid extended header: {:#}", e).bright_red());
+                return Err(e.into());
+            }
         }
     }
 
@@ -468,4 +487,34 @@ pub fn dissect_id3v2_3_with_options(file: &mut File, tag_size: u32, flags: u8, o
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_extended_header_size_excludes_itself()
+    {
+        let mut buffer = vec![0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        buffer.extend(b"TIT2");
+        assert_eq!(extended_header_end(&buffer).unwrap(), 10);
+
+        let mut with_crc = vec![0x00, 0x00, 0x00, 0x0A, 0x80, 0x00];
+        with_crc.resize(14, 0);
+        assert_eq!(extended_header_end(&with_crc).unwrap(), 14);
+    }
+
+    #[test]
+    fn test_extended_header_invalid_layouts_error()
+    {
+        for len in 0..4
+        {
+            assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x06][..len]).is_err(), "length {} must be rejected", len);
+        }
+        assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x05, 0, 0, 0, 0, 0]).is_err());
+        assert!(extended_header_end(&[0x00, 0x00, 0x00, 0x06, 0, 0, 0, 0, 0]).is_err());
+        assert!(extended_header_end(&[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0]).is_err());
+    }
 }
