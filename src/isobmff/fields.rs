@@ -162,6 +162,50 @@ impl fmt::Display for Matrix
     }
 }
 
+/// Sample flags of movie fragments (`trex`, `tfhd`, `trun`)
+///
+/// Bits from the most significant: 4 reserved, `is_leading` (2), `sample_depends_on` (2), `sample_is_depended_on` (2),
+/// `sample_has_redundancy` (2), `sample_padding_value` (3), `sample_is_non_sync_sample` (1) and
+/// `sample_degradation_priority` (16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SampleFlags(pub u32);
+
+impl SampleFlags
+{
+    /// Returns true if the sample is not a sync (random access) sample
+    pub fn is_non_sync(&self) -> bool
+    {
+        self.0 & 0x0001_0000 != 0
+    }
+}
+
+impl fmt::Display for SampleFlags
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        let field = |shift: u32, bits: u32| (self.0 >> shift) & ((1 << bits) - 1);
+        write!(
+            f,
+            "0x{:08X} (leading {}, depends on {}, depended on {}, redundancy {}, padding {}, {}, priority {})",
+            self.0,
+            field(26, 2),
+            field(24, 2),
+            field(22, 2),
+            field(20, 2),
+            field(17, 3),
+            if self.is_non_sync() == true
+            {
+                "non-sync"
+            }
+            else
+            {
+                "sync"
+            },
+            field(0, 16)
+        )
+    }
+}
+
 /// Decodes the 16-bit language field of `mdhd`
 ///
 /// ISO/IEC 14496-12 packs an ISO 639-2/T code as a zero pad bit and three 5-bit letters, each stored as its
@@ -312,5 +356,15 @@ mod tests
         assert!(problems.is_empty());
         check_padding(&[0, 1], "name", &mut problems);
         assert_eq!(problems, ["2 unexpected bytes after name"]);
+    }
+
+    #[test]
+    fn test_sample_flags_fields()
+    {
+        // depends on 2 (an I-frame), non-sync, priority 7
+        let flags = SampleFlags(0x0201_0007);
+        assert!(flags.is_non_sync());
+        assert_eq!(flags.to_string(), "0x02010007 (leading 0, depends on 2, depended on 0, redundancy 0, padding 0, non-sync, priority 7)");
+        assert!(SampleFlags(0x0200_0000).is_non_sync() == false);
     }
 }

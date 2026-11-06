@@ -118,7 +118,7 @@ See skill: `git-workflow`
   - `src/isobmff/box.rs` - ISOBMFF box data structure and box type descriptions
   - `src/isobmff/fourcc.rs` - `FourCc`, the raw four-byte box type with escaped display
   - `src/isobmff/container.rs` - `ContainerKind`: which boxes are containers in which parent, and their prefixes before the first child
-  - `src/isobmff/fields.rs` - Shared field decoders: `FullBoxHeader` with supported versions, versioned widths, `Duration`, `Matrix`, language codes, null-terminated and UTF-8 strings, padding checks
+  - `src/isobmff/fields.rs` - Shared field decoders: `FullBoxHeader` with supported versions, versioned widths, `Duration`, `Matrix`, `SampleFlags`, language codes, null-terminated and UTF-8 strings, padding checks
   - `src/isobmff/content.rs` - Content enum and re-exports for all box types
   - `src/isobmff/dissector.rs` - ISO Base Media File Format (MP4, MOV, M4A, etc.) box dissection
   - `src/isobmff/itunes_metadata.rs` - `ItunesValue`: one decoded `data` box value with its full type code and locale
@@ -140,6 +140,13 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/edit_list.rs` - EditListBox (elst, versions 0 and 1)
   - `src/isobmff/table.rs` - Shared table reading (entry count checked against the payload before allocation) and entry display
   - `src/isobmff/track_check.rs` - Consistency pass over each `stbl` after the walk
+  - `src/isobmff/fragment_check.rs` - Consistency pass over movie fragments: default resolution through trex, tfhd and trun, sequence numbers, mfro size, sample data extent
+  - `src/isobmff/boxes/movie_extends.rs` - MovieExtendsHeaderBox (mehd), TrackExtendsBox (trex)
+  - `src/isobmff/boxes/track_fragment.rs` - MovieFragmentHeaderBox (mfhd), TrackFragmentHeaderBox (tfhd), TrackFragmentDecodeTimeBox (tfdt), TrackRunBox (trun)
+  - `src/isobmff/boxes/segment_index.rs` - SegmentIndexBox (sidx), SubsegmentIndexBox (ssix)
+  - `src/isobmff/boxes/fragment_random_access.rs` - TrackFragmentRandomAccessBox (tfra), MovieFragmentRandomAccessOffsetBox (mfro)
+  - `src/isobmff/boxes/producer_reference_time.rs` - ProducerReferenceTimeBox (prft)
+  - `src/isobmff/boxes/event_message.rs` - EventMessageBox (emsg, versions 0 and 1)
   - `src/isobmff/boxes/chapter.rs` - ChapterBox (chap)
   - `src/isobmff/boxes/metadata_keys.rs` - MetadataMeanBox, MetadataNameBox (mean, name)
   - `src/isobmff/boxes/keys.rs` - KeysBox (keys) and the `MetadataItemKey` that indexed `ilst` items resolve to
@@ -167,7 +174,7 @@ See skill: `git-workflow`
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with typed frame decoders and UTF-16 text support. ID3v2.3 undoes unsynchronisation for the whole tag; ID3v2.4 frame sizes count on-disk bytes, so its tag-level and frame-level unsynchronisation are undone per frame. Frame format additions are removed before decoding, compressed or encrypted frames stay opaque, and unknown but well-formed frame IDs are kept
-- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 26 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 38 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support

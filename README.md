@@ -21,9 +21,10 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
 - **Descriptions for 221 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
 - **Validated decoders**: every decoder checks its complete layout for its version (for example 100 or 112 bytes for `mvhd`), reports unknown versions as unsupported, and reports defects that still allow decoding, such as a zero timescale or track ID, an invalid language code, an unterminated or non-UTF-8 string, or a partial brand or track ID, as malformed while showing the decoded fields
-- **Typed decoders for 26 box types**: ftyp, styp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, ctts, stsc, stsz, stz2, stco, co64, stss, elst, chap, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
+- **Typed decoders for 38 box types**: ftyp, styp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, ctts, stsc, stsz, stz2, stco, co64, stss, elst, chap, the fragment and index boxes mehd, trex, mfhd, tfhd, tfdt, trun, sidx, ssix, tfra, mfro, prft and emsg, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
 - **Sample and edit tables**: every record is decoded and shown as totals plus the first 10 entries; `ctts` offsets are signed in version 1, `stz2` sizes are unpacked from 4, 8 or 16-bit fields, and `elst` media times are signed with -1 shown as an empty edit
 - **Track consistency checks**: after the walk, each sample table set is checked for matching sample counts across `stts`, `stsz`/`stz2` and `ctts`, a chunk mapping in `stsc` that matches the chunk offsets, sync samples and description indexes in range, and chunk offsets inside the file
+- **Fragment consistency checks**: sample durations and sizes that a `trun` leaves out are resolved through its `tfhd` and the movie's `trex` defaults; tracks without `trex`, sequence numbers that do not increase, an `mfro` size that differs from its `mfra`, and sample data beyond the end of the file are reported
 - **Context-aware containers**: `meta` is read in both the ISO (FullBox) and QuickTime layouts; children of `ilst` are metadata items whatever their type code, while the same codes elsewhere (such as `©nam` user data in `udta`) are leaf boxes; `dref` and `ipro` entry counts are checked against their children
 - **Exact box types**: binary type codes are shown escaped (`\x00\x00\x00\x01`), and `uuid` boxes show their 16-byte user type
 - **Structural format detection**: the first top-level boxes are walked, and the file is ISOBMFF when an `ftyp`, `styp`, `moov`, `moof` or `sidx` box appears after at most `free`, `skip`, `wide`, `mdat` or `uuid` boxes, whatever the brand. This covers files with a leading `free` box, any brand (such as `avif`), fragment segments and older MOV files without `ftyp`
@@ -51,7 +52,7 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
-- Sample entries, fragments, encryption and item metadata are shown as opaque data
+- Sample entries, encryption and item metadata are shown as opaque data; the fragment check does not resolve the implicit base offset of a track fragment that follows another one in the same `moof`
 - Compressed (zlib) and encrypted ID3v2 frames are not decompressed or decrypted, and the extended header CRC is shown but not verified
 
 ## Installation

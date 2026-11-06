@@ -18,6 +18,7 @@ use crate::{
         container::{ContainerKind, MAX_PREFIX_LEN},
         content::*,
         fourcc::FourCc,
+        fragment_check::check_fragments,
         track_check::check_tracks
     },
     media_dissector::{MediaDissector, ReadSeek, source_len},
@@ -58,7 +59,11 @@ impl IsobmffBox
     fn fmt_with_indent_and_options(&self, f: &mut fmt::Formatter<'_>, indent: usize, verbose: bool, show_dump: bool) -> fmt::Result
     {
         // Skip certain technical boxes unless verbose mode is enabled
-        if verbose == false && matches!(self.box_type.as_bytes(), b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stz2" | b"stco" | b"co64" | b"ctts" | b"stss")
+        if verbose == false &&
+            matches!(
+                self.box_type.as_bytes(),
+                b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stz2" | b"stco" | b"co64" | b"ctts" | b"stss" | b"trun" | b"tfra" | b"ssix"
+            )
         {
             return Ok(());
         }
@@ -80,7 +85,7 @@ impl IsobmffBox
                 self.size
             )?;
         }
-        else if matches!(self.box_type.as_bytes(), b"ftyp" | b"mdat")
+        else if matches!(self.box_type.as_bytes(), b"ftyp" | b"styp" | b"mdat")
         {
             writeln!(
                 f,
@@ -466,6 +471,18 @@ impl IsobmffDissector
             | b"urn " => |data, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
             | b"chap" => |data, _, problems| ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
             | b"keys" => |data, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
+            | b"mehd" => |data, _, problems| MovieExtendsHeaderBox::parse(data, problems).map(IsobmffContent::MovieExtendsHeader),
+            | b"trex" => |data, _, problems| TrackExtendsBox::parse(data, problems).map(IsobmffContent::TrackExtends),
+            | b"mfhd" => |data, _, problems| MovieFragmentHeaderBox::parse(data, problems).map(IsobmffContent::MovieFragmentHeader),
+            | b"tfhd" => |data, _, problems| TrackFragmentHeaderBox::parse(data, problems).map(IsobmffContent::TrackFragmentHeader),
+            | b"tfdt" => |data, _, problems| TrackFragmentDecodeTimeBox::parse(data, problems).map(IsobmffContent::TrackFragmentDecodeTime),
+            | b"trun" => |data, _, problems| TrackRunBox::parse(data, problems).map(IsobmffContent::TrackRun),
+            | b"sidx" => |data, _, problems| SegmentIndexBox::parse(data, problems).map(IsobmffContent::SegmentIndex),
+            | b"ssix" => |data, _, problems| SubsegmentIndexBox::parse(data, problems).map(IsobmffContent::SubsegmentIndex),
+            | b"tfra" => |data, _, problems| TrackFragmentRandomAccessBox::parse(data, problems).map(IsobmffContent::TrackFragmentRandomAccess),
+            | b"mfro" => |data, _, problems| MovieFragmentRandomAccessOffsetBox::parse(data, problems).map(IsobmffContent::MovieFragmentRandomAccessOffset),
+            | b"prft" => |data, _, problems| ProducerReferenceTimeBox::parse(data, problems).map(IsobmffContent::ProducerReferenceTime),
+            | b"emsg" => |data, _, problems| EventMessageBox::parse(data, problems).map(IsobmffContent::EventMessage),
             | b"data" if in_item == true => |data, item_type, problems| ItunesValue::parse(item_type, data, problems).map(IsobmffContent::ItunesValue),
             | b"mean" if in_freeform_item == true => |data, _, problems| MetadataMeanBox::parse(data, problems).map(IsobmffContent::MetadataMean),
             | b"name" if in_freeform_item == true => |data, _, problems| MetadataNameBox::parse(data, problems).map(IsobmffContent::MetadataName),
@@ -557,10 +574,11 @@ pub fn render_boxes(boxes: &[IsobmffBox], options: &DissectOptions, out: &mut dy
     if options.show_header == true
     {
         writeln!(out, "\n{}", "ISO Base Media File Format Header:".if_supports_color(Stream::Stdout, |text| text.style(Style::new().bright_cyan().bold())))?;
-        if let Some(ftyp) = boxes.first() &&
-            ftyp.box_type == b"ftyp"
+        // A file starts with ftyp; a media segment with styp, which has the same layout
+        if let Some(file_type) = boxes.first() &&
+            matches!(file_type.box_type.as_bytes(), b"ftyp" | b"styp")
         {
-            writeln!(out, "{}", ftyp)?;
+            writeln!(out, "{}", file_type)?;
         }
         writeln!(out)?;
     }
@@ -593,6 +611,7 @@ impl MediaDissector for IsobmffDissector
         let file_size = source_len(source)?;
         let boxes = Self::walk(source, file_size, options.show_dump, session).context("Failed to read ISOBMFF boxes")?;
         check_tracks(&boxes, file_size, &mut session.report);
+        check_fragments(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
     }
 
@@ -1085,6 +1104,18 @@ mod tests
             ("ipro version 1", isobmff_box(b"ipro", &full_box_payload(1, 0, &[0; 2])), false, vec![Unsupported]),
             ("meta version 1", isobmff_box(b"meta", &full_box_payload(1, 0, &[])), false, vec![Unsupported]),
             ("styp valid", isobmff_box(b"styp", b"msdh\0\0\0\0msdh"), true, vec![]),
+            ("mehd version 2", isobmff_box(b"mehd", &full_box_payload(2, 0, &[0; 8])), false, vec![Unsupported]),
+            ("trex track 0", isobmff_box(b"trex", &full_box_payload(0, 0, &[&[0; 7][..], &[1], &[0; 12]].concat())), true, vec![Malformed]),
+            ("mfhd sequence 0", isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0; 4])), true, vec![Malformed]),
+            ("tfhd missing base offset", isobmff_box(b"tfhd", &full_box_payload(0, 1, &[0, 0, 0, 1])), false, vec![Malformed]),
+            ("tfdt version 1 short", isobmff_box(b"tfdt", &full_box_payload(1, 0, &[0; 4])), false, vec![Malformed]),
+            ("trun records missing", isobmff_box(b"trun", &full_box_payload(0, 0x100, &[0, 0, 0, 2, 0, 0, 0, 1])), false, vec![Malformed]),
+            ("sidx timescale 0", isobmff_box(b"sidx", &full_box_payload(0, 0, &[0; 20])), true, vec![Malformed]),
+            ("ssix range missing", isobmff_box(b"ssix", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1])), false, vec![Malformed]),
+            ("tfra version 2", isobmff_box(b"tfra", &full_box_payload(2, 0, &[0; 12])), false, vec![Unsupported]),
+            ("mfro size 0", isobmff_box(b"mfro", &full_box_payload(0, 0, &[0; 4])), false, vec![Malformed]),
+            ("prft truncated", isobmff_box(b"prft", &full_box_payload(0, 0, &[0; 15])), false, vec![Malformed]),
+            ("emsg unterminated", isobmff_box(b"emsg", &full_box_payload(0, 0, b"urn")), false, vec![Malformed, Malformed, Malformed]),
         ];
 
         for (name, bytes, decoded, kinds) in cases

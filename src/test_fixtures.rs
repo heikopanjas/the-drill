@@ -139,6 +139,36 @@ pub fn sample_isobmff_file() -> Vec<u8>
     [ftyp(), isobmff_box(b"moov", &moov), isobmff_box(b"free", &[]), isobmff_box(b"mdat", &[0xAB; 16])].concat()
 }
 
+/// Builds a small fragmented ISOBMFF file covering every fragmentation and indexing box with a typed decoder
+pub fn sample_fragmented_file() -> Vec<u8>
+{
+    let fields = |values: &[u32]| -> Vec<u8> { values.iter().flat_map(|value| value.to_be_bytes()).collect() };
+
+    let mvex =
+        [isobmff_box(b"mehd", &full_box_payload(0, 0, &fields(&[2000]))), isobmff_box(b"trex", &full_box_payload(0, 0, &fields(&[1, 1, 1000, 0, 0x0101_0000])))]
+            .concat();
+    let moov = isobmff_box(b"moov", &isobmff_box(b"mvex", &mvex));
+    let sidx = isobmff_box(b"sidx", &full_box_payload(0, 0, &[fields(&[1, 1000, 0, 0]), vec![0, 0, 0, 1], fields(&[120, 2000, 0x9000_0000])].concat()));
+    let prft = isobmff_box(b"prft", &full_box_payload(0, 0, &fields(&[1, 0xEB00_0000, 0, 0])));
+    let emsg = isobmff_box(b"emsg", &full_box_payload(0, 0, &[&b"urn:example\0\0"[..], &fields(&[1000, 0, 500, 1])].concat()));
+
+    // The trun data offset points past the moof and the mdat header to two 8-byte samples
+    let traf = [
+        isobmff_box(b"tfhd", &full_box_payload(0, 0x02_0000, &fields(&[1]))),
+        isobmff_box(b"tfdt", &full_box_payload(1, 0, &fields(&[0, 0]))),
+        isobmff_box(b"trun", &full_box_payload(0, 0x0301, &fields(&[2, 112, 1000, 8, 1000, 8])))
+    ]
+    .concat();
+    let moof = isobmff_box(b"moof", &[isobmff_box(b"mfhd", &full_box_payload(0, 0, &fields(&[1]))), isobmff_box(b"traf", &traf)].concat());
+    let mdat = isobmff_box(b"mdat", &[0xCD; 16]);
+
+    let head = [ftyp(), moov, sidx, prft, emsg].concat();
+    let moof_offset = head.len() as u32;
+    let tfra = isobmff_box(b"tfra", &full_box_payload(0, 0, &[fields(&[1, 0, 1, 0, moof_offset]), vec![1, 1, 1]].concat()));
+    let mfra = isobmff_box(b"mfra", &[tfra, isobmff_box(b"mfro", &full_box_payload(0, 0, &fields(&[59])))].concat());
+    [head, moof, mdat, mfra].concat()
+}
+
 /// Builds an ID3v2 tag of the given version covering every frame type with a typed decoder
 pub fn sample_id3_tag(version: u8) -> Vec<u8>
 {

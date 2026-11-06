@@ -6,7 +6,9 @@ pub use crate::isobmff::boxes::{
     chunk_offset::ChunkOffsetBox,
     data_reference::{DataReferenceBox, UrlEntryBox, UrnEntryBox},
     edit_list::EditListBox,
+    event_message::EventMessageBox,
     file_type::FileTypeBox,
+    fragment_random_access::{MovieFragmentRandomAccessOffsetBox, TrackFragmentRandomAccessBox},
     handler::HandlerBox,
     item_protection::ItemProtectionBox,
     keys::{KeysBox, MetadataItemKey},
@@ -14,12 +16,16 @@ pub use crate::isobmff::boxes::{
     media_info_header::{NullMediaHeaderBox, SoundMediaHeaderBox, VideoMediaHeaderBox},
     meta::MetaBox,
     metadata_keys::{MetadataMeanBox, MetadataNameBox},
+    movie_extends::{MovieExtendsHeaderBox, TrackExtendsBox},
     movie_header::MovieHeaderBox,
+    producer_reference_time::ProducerReferenceTimeBox,
     sample_description::SampleDescriptionBox,
     sample_size::SampleSizeBox,
     sample_to_chunk::SampleToChunkBox,
+    segment_index::{SegmentIndexBox, SubsegmentIndexBox},
     sync_sample::SyncSampleBox,
     time_to_sample::{CompositionOffsetBox, TimeToSampleBox},
+    track_fragment::{MovieFragmentHeaderBox, TrackFragmentDecodeTimeBox, TrackFragmentHeaderBox, TrackRunBox},
     track_header::TrackHeaderBox
 };
 pub use crate::isobmff::itunes_metadata::ItunesValue;
@@ -54,7 +60,19 @@ pub enum IsobmffContent
     UrnEntry(UrnEntryBox),
     Chapter(ChapterBox),
     MetadataMean(MetadataMeanBox),
-    MetadataName(MetadataNameBox)
+    MetadataName(MetadataNameBox),
+    MovieExtendsHeader(MovieExtendsHeaderBox),
+    TrackExtends(TrackExtendsBox),
+    MovieFragmentHeader(MovieFragmentHeaderBox),
+    TrackFragmentHeader(TrackFragmentHeaderBox),
+    TrackFragmentDecodeTime(TrackFragmentDecodeTimeBox),
+    TrackRun(TrackRunBox),
+    SegmentIndex(SegmentIndexBox),
+    SubsegmentIndex(SubsegmentIndexBox),
+    TrackFragmentRandomAccess(TrackFragmentRandomAccessBox),
+    MovieFragmentRandomAccessOffset(MovieFragmentRandomAccessOffsetBox),
+    ProducerReferenceTime(ProducerReferenceTimeBox),
+    EventMessage(EventMessageBox)
 }
 
 impl fmt::Display for IsobmffContent
@@ -89,7 +107,19 @@ impl fmt::Display for IsobmffContent
             | IsobmffContent::UrnEntry(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::Chapter(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::MetadataMean(box_data) => write!(f, "{}", box_data),
-            | IsobmffContent::MetadataName(box_data) => write!(f, "{}", box_data)
+            | IsobmffContent::MetadataName(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::MovieExtendsHeader(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::TrackExtends(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::MovieFragmentHeader(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::TrackFragmentHeader(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::TrackFragmentDecodeTime(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::TrackRun(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::SegmentIndex(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::SubsegmentIndex(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::TrackFragmentRandomAccess(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::MovieFragmentRandomAccessOffset(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::ProducerReferenceTime(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::EventMessage(box_data) => write!(f, "{}", box_data)
         }
     }
 }

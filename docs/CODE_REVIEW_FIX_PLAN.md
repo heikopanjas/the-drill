@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: step 12 (v3.9.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -790,7 +790,18 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   container prefix/UUID dump origins, flag combinations, escaping, color and broken
   pipes. Acceptance: exact-byte fixtures and CLI integration snapshots match,
   diagnostics retain context, redirected output is readable. Depends on 04/05/10.
-- [ ] **12 — Fragmentation/indexing (coverage B/C).** Add each decoder with
+- [x] **12 — Fragmentation/indexing (coverage B/C).** Done in 3.9.0:
+  typed decoders for `mehd`, `trex`, `mfhd`, `tfhd`, `tfdt`, `trun`, `sidx`,
+  `ssix`, `tfra`, `mfro`, `prft` and `emsg` (`styp` was already decoded),
+  with every optional field following its flag and version, signed `trun`
+  data and v1 composition offsets, decoded `SampleFlags`, and undefined
+  flags reported as malformed. A new `fragment_check` pass resolves sample
+  durations and sizes through trex, tfhd and trun, and checks tracks
+  against trex, increasing sequence numbers, the mfro size and sample data
+  within the file. Values were compared with ffprobe on ffmpeg-generated
+  fragmented MP4, ISMV (tfra/mfro) and DASH init and media segments. Original
+  step text follows.
+  **12 — Fragmentation/indexing (coverage B/C).** Add each decoder with
   version/flag-dependent tests and cross-box default resolution. Acceptance:
   minimal init+media segments and malformed optional fields; compare summaries
   with a second mature implementation. Depends on 06/08.

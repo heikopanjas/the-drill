@@ -34,7 +34,7 @@ fn mutated(base: Vec<u8>) -> impl Strategy<Value = Vec<u8>>
 #[test]
 fn test_valid_samples_dissect_without_diagnostics()
 {
-    for sample in [fixtures::sample_isobmff_file(), fixtures::sample_id3_tag(3), fixtures::sample_id3_tag(4)]
+    for sample in [fixtures::sample_isobmff_file(), fixtures::sample_fragmented_file(), fixtures::sample_id3_tag(3), fixtures::sample_id3_tag(4)]
     {
         let dissection = dissect_source(&mut Cursor::new(sample), &DissectOptions::ALL).unwrap();
         assert!(dissection.report.diagnostics().is_empty(), "{:?}", dissection.report.diagnostics());
@@ -63,6 +63,12 @@ proptest! {
 
     #[test]
     fn test_mutated_isobmff_never_panics(bytes in mutated(fixtures::sample_isobmff_file()))
+    {
+        let _ = dissect(&bytes);
+    }
+
+    #[test]
+    fn test_mutated_fragmented_isobmff_never_panics(bytes in mutated(fixtures::sample_fragmented_file()))
     {
         let _ = dissect(&bytes);
     }

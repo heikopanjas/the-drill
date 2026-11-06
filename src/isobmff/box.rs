@@ -311,7 +311,7 @@ pub fn get_box_description(box_type: &FourCc) -> &'static str
         // Additional DASH/streaming boxes (not duplicating existing ones)
         | b"tfxd" => "Track Fragment Extended Decode Time",
         | b"tfrf" => "Track Fragment Reference",
-        | b"ssix" => "Sub-Sample Index",
+        | b"ssix" => "Subsegment Index",
         | b"prft" => "Producer Reference Time",
         | b"emsg" => "Event Message",
 

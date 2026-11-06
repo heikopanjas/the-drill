@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.9.0, fragmentation and indexing boxes, 16:10 CET)
+
+- added typed decoders for mehd, trex, mfhd, tfhd, tfdt, trun, sidx, ssix, tfra, mfro, prft and emsg; optional fields follow their flags and versions, trun data offsets and version 1 composition offsets are signed, and undefined tfhd/trun flags are reported as malformed
+- added `SampleFlags` to decode trex, tfhd and trun sample flags, and src/isobmff/fragment_check.rs to resolve sample defaults through trex, tfhd and trun and check track ids, sequence numbers, the mfro size and the sample data extent
+- trun, tfra and ssix entries are listed only with `--verbose`, like the sample tables; a media segment starting with `styp` shows it in the header section
+- rationale: step 12 of the review fix plan (coverage b/c); decoded values were compared with ffprobe on ffmpeg-generated fragmented mp4, ismv and dash segments
+- version bump: 3.8.0 to 3.9.0 (MINOR - new decoded output)
+
 ### 2026-11-06 (v3.8.0, trustworthy output, 22:05 CET)
 
 - fixed f21: id3v2 frame, padding and diagnostic offsets are absolute file offsets (id3v2.3 unsynchronised tags are mapped back to the file); frame headers show their size bytes as stored, dumps start at file offsets, and data whose unsynchronisation was undone is labelled "decoded data"
