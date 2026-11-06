@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// File Type Box (ftyp)
 #[derive(Debug, Clone)]
 pub struct FileTypeBox
@@ -12,11 +16,11 @@ pub struct FileTypeBox
 impl FileTypeBox
 {
     /// Parse ftyp (File Type) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("ftyp box too short".to_string());
+            return Err(anyhow!("ftyp box too short"));
         }
 
         let major_brand = String::from_utf8_lossy(&data[0..4]).to_string();

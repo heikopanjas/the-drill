@@ -1,0 +1,154 @@
+//! Byte-level builders for synthetic ISOBMFF and ID3v2 test fixtures
+//!
+//! Shared by unit tests (`crate::test_fixtures`) and integration tests, which include this file with
+//! `#[path = "../src/test_fixtures.rs"]`, so every fixture layout is defined once.
+
+// Each test crate uses only a subset of the builders.
+#![allow(dead_code)]
+
+/// Builds a box with an ordinary 32-bit size header
+pub fn isobmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8>
+{
+    let mut bytes = (8 + payload.len() as u32).to_be_bytes().to_vec();
+    bytes.extend(kind);
+    bytes.extend(payload);
+    bytes
+}
+
+/// Builds a box header with an explicit size field and optional largesize, without validating either
+pub fn raw_box_header(size: u32, kind: &[u8; 4], largesize: Option<u64>) -> Vec<u8>
+{
+    let mut bytes = size.to_be_bytes().to_vec();
+    bytes.extend(kind);
+    if let Some(largesize) = largesize
+    {
+        bytes.extend(largesize.to_be_bytes());
+    }
+    bytes
+}
+
+/// Builds a FullBox payload: version, 24-bit flags, then `payload`
+pub fn full_box_payload(version: u8, flags: u32, payload: &[u8]) -> Vec<u8>
+{
+    let mut bytes = vec![version];
+    bytes.extend(&flags.to_be_bytes()[1..]);
+    bytes.extend(payload);
+    bytes
+}
+
+/// Builds the 20-byte `ftyp` box with major and compatible brand `isom`
+pub fn ftyp() -> Vec<u8>
+{
+    isobmff_box(b"ftyp", b"isom\0\0\0\0isom")
+}
+
+/// Encodes `value` as a 4-byte ID3v2 synchsafe integer
+pub fn synchsafe(value: u32) -> [u8; 4]
+{
+    [(value >> 21) as u8 & 0x7F, (value >> 14) as u8 & 0x7F, (value >> 7) as u8 & 0x7F, value as u8 & 0x7F]
+}
+
+/// Builds an ID3v2 frame with flags 0; version 4 uses a synchsafe size, version 3 a plain big-endian size
+pub fn id3_frame(version: u8, id: &[u8; 4], payload: &[u8]) -> Vec<u8>
+{
+    let size = payload.len() as u32;
+    let mut frame = id.to_vec();
+    if version == 4
+    {
+        frame.extend(synchsafe(size));
+    }
+    else
+    {
+        frame.extend(size.to_be_bytes());
+    }
+    frame.extend([0, 0]);
+    frame.extend(payload);
+    frame
+}
+
+/// Builds a complete ID3v2 tag: 10-byte header with the given version and flags, followed by `body`
+pub fn id3_tag(version: u8, flags: u8, body: &[u8]) -> Vec<u8>
+{
+    let mut tag = vec![b'I', b'D', b'3', version, 0, flags];
+    tag.extend(synchsafe(body.len() as u32));
+    tag.extend(body);
+    tag
+}
+
+/// Builds a CHAP payload with element ID `c`, zero times and offsets, and the given embedded frames
+pub fn chap_payload(sub_frames: &[u8]) -> Vec<u8>
+{
+    let mut payload = b"c\0".to_vec();
+    payload.extend([0; 16]);
+    payload.extend(sub_frames);
+    payload
+}
+
+/// Builds a top-level, ordered CTOC payload with element ID `t`, no child IDs, and the given embedded frames
+pub fn ctoc_payload(sub_frames: &[u8]) -> Vec<u8>
+{
+    let mut payload = b"t\0\x03\x00".to_vec();
+    payload.extend(sub_frames);
+    payload
+}
+
+/// Builds a small but complete progressive ISOBMFF file covering every box with a typed decoder
+pub fn sample_isobmff_file() -> Vec<u8>
+{
+    let mut tkhd = vec![0u8; 80];
+    tkhd[8..12].copy_from_slice(&1u32.to_be_bytes());
+    let mut mvhd = vec![0u8; 96];
+    mvhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
+    let mut mdhd = vec![0u8; 20];
+    mdhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
+
+    let hdlr = |handler: &[u8; 4], name: &[u8]| isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], handler, &[0; 12], name].concat()));
+
+    let mut stsd_entries = 1u32.to_be_bytes().to_vec();
+    stsd_entries.extend(isobmff_box(b"avc1", &[0; 8]));
+
+    let stbl = [
+        isobmff_box(b"stsd", &full_box_payload(0, 0, &stsd_entries)),
+        isobmff_box(b"stts", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0x03, 0xE8])),
+        isobmff_box(b"stsc", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
+        isobmff_box(b"stsz", &full_box_payload(0, 0, &[0, 0, 0, 4, 0, 0, 0, 1])),
+        isobmff_box(b"stco", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 0]))
+    ]
+    .concat();
+
+    let dref = isobmff_box(b"dref", &[full_box_payload(0, 0, &1u32.to_be_bytes()), isobmff_box(b"url ", &full_box_payload(0, 1, &[]))].concat());
+    let minf = [isobmff_box(b"vmhd", &full_box_payload(0, 1, &[0; 8])), isobmff_box(b"dinf", &dref), isobmff_box(b"stbl", &stbl)].concat();
+    let mdia = [isobmff_box(b"mdhd", &full_box_payload(0, 0, &mdhd)), hdlr(b"vide", b"Video\0"), isobmff_box(b"minf", &minf)].concat();
+    let edts = isobmff_box(b"elst", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0x03, 0xE8, 0, 0, 0, 0, 0, 1, 0, 0]));
+    let trak = [isobmff_box(b"tkhd", &full_box_payload(0, 3, &tkhd)), isobmff_box(b"edts", &edts), isobmff_box(b"mdia", &mdia)].concat();
+
+    let title = isobmff_box(b"\xA9nam", &isobmff_box(b"data", &[0, 0, 0, 1, 0, 0, 0, 0, b'T', b'i', b't', b'l', b'e']));
+    let meta = [full_box_payload(0, 0, &[]), hdlr(b"mdir", b"\0"), isobmff_box(b"ilst", &title)].concat();
+    let udta = isobmff_box(b"meta", &meta);
+
+    let moov = [isobmff_box(b"mvhd", &full_box_payload(0, 0, &mvhd)), isobmff_box(b"trak", &trak), isobmff_box(b"udta", &udta)].concat();
+    [ftyp(), isobmff_box(b"moov", &moov), isobmff_box(b"free", &[]), isobmff_box(b"mdat", &[0xAB; 16])].concat()
+}
+
+/// Builds an ID3v2 tag of the given version covering every frame type with a typed decoder
+pub fn sample_id3_tag(version: u8) -> Vec<u8>
+{
+    let utf16_text = [0x01, 0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x42, 0x00];
+    let chapter = id3_frame(version, b"CHAP", &chap_payload(&id3_frame(version, b"TIT2", b"\x00Intro")));
+    let toc = id3_frame(version, b"CTOC", &ctoc_payload(&id3_frame(version, b"TIT2", b"\x00Chapters")));
+
+    let body = [
+        id3_frame(version, b"TIT2", b"\x00Title"),
+        id3_frame(version, b"TXXX", &utf16_text),
+        id3_frame(version, b"WOAR", b"https://example.com"),
+        id3_frame(version, b"WXXX", b"\x00desc\0https://example.com"),
+        id3_frame(version, b"COMM", b"\x00engdesc\0comment"),
+        id3_frame(version, b"APIC", b"\x00image/png\0\x03cover\0\x89PNG"),
+        id3_frame(version, b"UFID", b"owner\0id"),
+        chapter,
+        toc,
+        vec![0; 16]
+    ]
+    .concat();
+    id3_tag(version, 0, &body)
+}

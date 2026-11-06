@@ -4,6 +4,10 @@
 /// text in various encodings used by ID3v2 frames.
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Text encoding types used in ID3v2 frames
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextEncoding
@@ -21,7 +25,7 @@ pub enum TextEncoding
 impl TextEncoding
 {
     /// Create TextEncoding from byte value
-    pub fn from_byte(byte: u8) -> Result<Self, String>
+    pub fn from_byte(byte: u8) -> Result<Self>
     {
         match byte
         {
@@ -29,7 +33,7 @@ impl TextEncoding
             | 1 => Ok(TextEncoding::Utf16Bom),
             | 2 => Ok(TextEncoding::Utf16Be),
             | 3 => Ok(TextEncoding::Utf8),
-            | _ => Err(format!("Unknown text encoding: {}", byte))
+            | _ => Err(anyhow!("Unknown text encoding: {}", byte))
         }
     }
 
@@ -62,7 +66,7 @@ impl fmt::Display for TextEncoding
 // Helper functions for text decoding
 
 /// Decode text with specified encoding, handling multiple null-separated strings
-pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<(String, Vec<String>), String>
+pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<(String, Vec<String>)>
 {
     let mut strings = Vec::new();
     let mut remaining = data;
@@ -84,7 +88,7 @@ pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<
 }
 
 /// Decode single text string with specified encoding
-pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> Result<String, String>
+pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> Result<String>
 {
     match encoding
     {
@@ -95,7 +99,7 @@ pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> 
 }
 
 /// Split text data into two parts at first null terminator
-pub fn split_terminated_text(data: &[u8], encoding: TextEncoding) -> Result<(String, String), String>
+pub fn split_terminated_text(data: &[u8], encoding: TextEncoding) -> Result<(String, String)>
 {
     let (first_bytes, second_bytes) = find_text_terminator(data, encoding);
     let first = decode_text_with_encoding_simple(first_bytes, encoding)?;
@@ -143,7 +147,7 @@ pub fn decode_iso88591_string(data: &[u8]) -> String
 }
 
 /// Decode UTF-16 string
-pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String, String>
+pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String>
 {
     if data.is_empty()
     {
@@ -175,13 +179,13 @@ pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String
             }
         }
         | TextEncoding::Utf16Be => (0, false), // Always big endian
-        | _ => return Err("Invalid UTF-16 encoding".to_string())
+        | _ => return Err(anyhow!("Invalid UTF-16 encoding"))
     };
 
     let utf16_data = &data[start_pos..];
     if utf16_data.len().is_multiple_of(2) == false
     {
-        return Err("UTF-16 data length must be even".to_string());
+        return Err(anyhow!("UTF-16 data length must be even"));
     }
 
     let mut utf16_chars = Vec::new();
@@ -198,7 +202,7 @@ pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String
         utf16_chars.push(code_unit);
     }
 
-    String::from_utf16(&utf16_chars).map_err(|_| "Invalid UTF-16 sequence".to_string())
+    String::from_utf16(&utf16_chars).map_err(|_| anyhow!("Invalid UTF-16 sequence"))
 }
 
 #[cfg(test)]

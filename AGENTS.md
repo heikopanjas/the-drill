@@ -78,9 +78,11 @@ See skill: `git-workflow`
 - Main entry point: `src/main.rs` (CLI parsing and error reporting; delegates to the library)
 - Library root: `src/lib.rs` (module declarations, public re-exports, `anyhow::Result`, `require!` macro)
 - Core modules:
+  - `src/dissect.rs` - Entry points `dissect_file` and `dissect_source` (detection plus dissection of any `ReadSeek` source)
+  - `src/test_fixtures.rs` - Byte-level ISOBMFF/ID3v2 fixture builders shared by unit tests, integration tests and fuzz targets
   - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
   - `src/limits.rs` - Dissection resource limits and the per-dissection budget
-  - `src/media_dissector.rs` - Common trait for all dissectors
+  - `src/media_dissector.rs` - Common trait for all dissectors, the `ReadSeek` source trait and `source_len`
   - `src/dissector_builder.rs` - Builder pattern for automatic dissector selection
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
   - `src/cli.rs` - CLI argument structures and commands
@@ -128,13 +130,16 @@ See skill: `git-workflow`
 ### Dependencies
 
 - `anyhow 1.0` for error handling (`Result` re-exported from `src/lib.rs`)
+- `proptest 1` (dev-dependency) for property-based robustness tests
+- `libfuzzer-sys 0.4` in the separate `fuzz/` crate (excluded from the main build)
 - `clap 4.5` with derive features for CLI argument parsing
 - `owo-colors 4.1` for enhanced colored output formatting
 
 ### Technical Implementation
 
-- **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing unified interface with `dissect_with_options()`, `can_handle()`, and metadata methods
-- **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and returns the appropriate dissector automatically
+- **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing unified interface with `dissect_with_options()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
+- **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
+- **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Specification-compliant parsing for ID3v2.3 and ID3v2.4 with proper unsynchronization handling, frame flag interpretation, and UTF-16 text support
 - **ISOBMFF Support**: Hierarchical box parsing for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with recursive container support
 - **File Format Detection**: Automatic detection based on file headers (ID3 tags, MPEG sync patterns, ISOBMFF ftyp boxes)
@@ -169,6 +174,9 @@ See skill: `git-workflow`
 
 - Unit tests: Prefer colocated Rust unit tests in the same file under `#[cfg(test)]` when applicable
 - Integration tests: Add under `tests/` when cross-module behavior needs verification
+- Fixtures: Build synthetic inputs with `src/test_fixtures.rs`; integration tests include it via `#[path = "../src/test_fixtures.rs"] mod fixtures;`. Never commit private media
+- Robustness: `tests/robustness.rs` runs proptest properties (arbitrary and mutated input must not panic) through `dissect_source`
+- Fuzzing: `fuzz/` contains cargo-fuzz targets (`dissect_any`, `dissect_isobmff`, `dissect_id3v2`); run manually after walker or decoder changes, and turn every crash into a regression test
 - Test coverage requirements: No explicit numeric threshold documented; ensure changed behavior is validated appropriately
 - Testing framework: Rust built-in test framework via `cargo test`
 

@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// iTunes Metadata Mean/Namespace Box (mean)
 #[derive(Debug, Clone)]
 pub struct MetadataMeanBox
@@ -11,11 +15,11 @@ pub struct MetadataMeanBox
 impl MetadataMeanBox
 {
     /// Parse mean (iTunes Metadata Mean/Namespace) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("mean box too short".to_string());
+            return Err(anyhow!("mean box too short"));
         }
 
         let version = data[0];
@@ -53,11 +57,11 @@ pub struct MetadataNameBox
 impl MetadataNameBox
 {
     /// Parse name (iTunes Metadata Name) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("name box too short".to_string());
+            return Err(anyhow!("name box too short"));
         }
 
         let version = data[0];

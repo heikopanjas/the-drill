@@ -326,20 +326,39 @@ cargo build
 # Release build with optimizations
 cargo build --release
 
-# Run tests
+# Run unit, integration and property-based robustness tests
 cargo test
+
+# Run the robustness properties with more cases
+PROPTEST_CASES=10000 cargo test --test robustness
 
 # Format code
 cargo fmt
 
 # Lint with clippy
-cargo clippy
+cargo clippy --all-targets -- -D warnings
 ```
+
+### Fuzzing
+
+The `fuzz/` crate holds libFuzzer targets for both dissectors. It needs a nightly toolchain and
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (`cargo install cargo-fuzz`):
+
+```bash
+cargo fuzz list
+cargo fuzz run dissect_isobmff -- -max_total_time=300
+cargo fuzz run dissect_id3v2 -- -max_total_time=300
+cargo fuzz run dissect_any -- -max_total_time=300
+```
+
+Crashing inputs are written to `fuzz/artifacts/`; add each one as a regression test before fixing it.
 
 ## Dependencies
 
+- **anyhow 1.0** - Error handling with context chains
 - **clap 4.5** - Command-line argument parsing with derive features
 - **owo-colors 4.1** - Enhanced colored terminal output
+- **proptest 1** (development only) - Property-based robustness tests
 
 ### Development Guidelines
 

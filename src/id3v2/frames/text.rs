@@ -4,7 +4,12 @@ use std::fmt;
 ///
 /// Structure: Text encoding + Information
 /// Examples: TIT2, TALB, TPE1, TPE2, TCON, TYER, etc.
-use crate::id3v2::text_encoding::{TextEncoding, decode_text_with_encoding};
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::text_encoding::{TextEncoding, decode_text_with_encoding}
+};
 
 #[derive(Debug, Clone)]
 pub struct TextFrame
@@ -18,17 +23,17 @@ pub struct TextFrame
 impl TextFrame
 {
     /// Parse a text frame from raw data
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.is_empty()
         {
-            return Err("Text frame data is empty".to_string());
+            return Err(anyhow!("Text frame data is empty"));
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2
         {
-            return Err("Text frame data too short".to_string());
+            return Err(anyhow!("Text frame data too short"));
         }
 
         let text_data = &data[1..];

@@ -1,0 +1,37 @@
+[package]
+name = "the-drill-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+the-drill = { path = ".." }
+
+# Keep the fuzz crate out of the main package's dependency resolution
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "dissect_any"
+path = "fuzz_targets/dissect_any.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dissect_isobmff"
+path = "fuzz_targets/dissect_isobmff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dissect_id3v2"
+path = "fuzz_targets/dissect_id3v2.rs"
+test = false
+doc = false
+bench = false

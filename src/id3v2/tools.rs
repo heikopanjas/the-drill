@@ -1,13 +1,11 @@
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom, Write}
-};
+use std::io::{SeekFrom, Write};
 
 use anyhow::anyhow;
 
 use crate::{
     Result,
-    id3v2::frame::{FrameContext, Id3v2Frame}
+    id3v2::frame::{FrameContext, Id3v2Frame},
+    media_dissector::ReadSeek
 };
 
 /// Size of the fixed ID3v2 tag header
@@ -151,7 +149,7 @@ pub fn detect_mpeg_sync(header: &[u8]) -> bool
 }
 
 /// Read and parse ID3v2 header, returning version info and tag size
-pub fn read_id3v2_header(file: &mut File) -> Result<Option<Id3v2Header>, Box<dyn std::error::Error>>
+pub fn read_id3v2_header(file: &mut dyn ReadSeek) -> Result<Option<Id3v2Header>>
 {
     // Seek to beginning and read ID3v2 header
     file.seek(SeekFrom::Start(0))?;
@@ -435,50 +433,23 @@ mod tests
     use super::*;
     use crate::{
         id3v2::frame::Id3v2FrameContent,
-        limits::{Budget, DissectLimits}
+        limits::{Budget, DissectLimits},
+        test_fixtures::{chap_payload, ctoc_payload, id3_frame}
     };
-
-    /// Builds an ID3v2.4 frame with a synchsafe size
-    fn v4_frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8>
-    {
-        let size = payload.len() as u32;
-        let mut frame = id.to_vec();
-        frame.extend([(size >> 21) as u8 & 0x7F, (size >> 14) as u8 & 0x7F, (size >> 7) as u8 & 0x7F, size as u8 & 0x7F]);
-        frame.extend([0, 0]);
-        frame.extend(payload);
-        frame
-    }
-
-    /// Builds a CHAP payload with the given embedded frames
-    fn chap_payload(sub_frames: &[u8]) -> Vec<u8>
-    {
-        let mut payload = b"c\0".to_vec();
-        payload.extend([0; 16]);
-        payload.extend(sub_frames);
-        payload
-    }
-
-    /// Builds a CTOC payload without child IDs and with the given embedded frames
-    fn ctoc_payload(sub_frames: &[u8]) -> Vec<u8>
-    {
-        let mut payload = b"t\0\x03\x00".to_vec();
-        payload.extend(sub_frames);
-        payload
-    }
 
     /// Builds `levels` alternately nested CHAP and CTOC frames around one TIT2 frame
     fn nested_frames(levels: usize) -> Vec<u8>
     {
-        let mut frame = v4_frame(b"TIT2", b"\x03deep");
+        let mut frame = id3_frame(4, b"TIT2", b"\x03deep");
         for level in 0..levels
         {
             frame = if level % 2 == 0
             {
-                v4_frame(b"CHAP", &chap_payload(&frame))
+                id3_frame(4, b"CHAP", &chap_payload(&frame))
             }
             else
             {
-                v4_frame(b"CTOC", &ctoc_payload(&frame))
+                id3_frame(4, b"CTOC", &ctoc_payload(&frame))
             };
         }
         frame
@@ -532,7 +503,7 @@ mod tests
         let mut siblings = Vec::new();
         for _ in 0..10
         {
-            siblings.extend(v4_frame(b"TIT2", b"\x03x"));
+            siblings.extend(id3_frame(4, b"TIT2", b"\x03x"));
         }
         let (frames, notices) = decode(&siblings, DissectLimits { max_nodes: 3, ..DissectLimits::default() });
         assert_eq!(frames.len(), 3);
@@ -542,8 +513,8 @@ mod tests
     #[test]
     fn test_retained_bytes_stop_at_limit()
     {
-        let mut siblings = v4_frame(b"TIT2", b"\x03abcde");
-        siblings.extend(v4_frame(b"TIT2", b"\x03fghij"));
+        let mut siblings = id3_frame(4, b"TIT2", b"\x03abcde");
+        siblings.extend(id3_frame(4, b"TIT2", b"\x03fghij"));
         let (frames, notices) = decode(&siblings, DissectLimits { max_retained_bytes: 10, ..DissectLimits::default() });
         assert_eq!(frames.len(), 1);
         assert_eq!(notices.len(), 1);

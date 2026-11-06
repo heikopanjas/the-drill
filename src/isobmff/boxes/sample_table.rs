@@ -91,11 +91,11 @@ pub struct TimeToSampleBox
 impl TimeToSampleBox
 {
     /// Parse stts (Time-to-Sample) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("stts box too short".to_string());
+            return Err(anyhow!("stts box too short"));
         }
 
         let version = data[0];
@@ -126,11 +126,11 @@ pub struct SampleToChunkBox
 impl SampleToChunkBox
 {
     /// Parse stsc (Sample-to-Chunk) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("stsc box too short".to_string());
+            return Err(anyhow!("stsc box too short"));
         }
 
         let version = data[0];
@@ -162,11 +162,11 @@ pub struct SampleSizeBox
 impl SampleSizeBox
 {
     /// Parse stsz (Sample Size) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 12
         {
-            return Err("stsz box too short".to_string());
+            return Err(anyhow!("stsz box too short"));
         }
 
         let version = data[0];
@@ -207,11 +207,11 @@ pub struct ChunkOffsetBox
 impl ChunkOffsetBox
 {
     /// Parse stco (Chunk Offset) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("stco box too short".to_string());
+            return Err(anyhow!("stco box too short"));
         }
 
         let version = data[0];
@@ -242,11 +242,11 @@ pub struct ChunkOffset64Box
 impl ChunkOffset64Box
 {
     /// Parse co64 (64-bit Chunk Offset) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("co64 box too short".to_string());
+            return Err(anyhow!("co64 box too short"));
         }
 
         let version = data[0];
@@ -270,23 +270,18 @@ impl fmt::Display for ChunkOffset64Box
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::{full_box_payload, raw_box_header};
 
     /// Builds an stsd payload with the given entry count followed by raw entry bytes
     fn stsd_payload(entry_count: u32, entries: &[u8]) -> Vec<u8>
     {
-        let mut payload = vec![0, 0, 0, 0];
-        payload.extend(entry_count.to_be_bytes());
-        payload.extend(entries);
-        payload
+        full_box_payload(0, 0, &[&entry_count.to_be_bytes()[..], entries].concat())
     }
 
     /// Builds a sample entry header with an explicit size field and body
     fn sample_entry(size: u32, format: &[u8; 4], body: &[u8]) -> Vec<u8>
     {
-        let mut entry = size.to_be_bytes().to_vec();
-        entry.extend(format);
-        entry.extend(body);
-        entry
+        [raw_box_header(size, format, None), body.to_vec()].concat()
     }
 
     #[test]

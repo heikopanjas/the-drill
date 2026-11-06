@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Handler Reference Box (hdlr)
 #[derive(Debug, Clone)]
 pub struct HandlerBox
@@ -13,11 +17,11 @@ pub struct HandlerBox
 impl HandlerBox
 {
     /// Parse hdlr (Handler Reference) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 24
         {
-            return Err("hdlr box too short".to_string());
+            return Err(anyhow!("hdlr box too short"));
         }
 
         let version = data[0];

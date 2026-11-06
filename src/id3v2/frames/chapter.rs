@@ -4,10 +4,15 @@ use std::fmt;
 ///
 /// Structure: Element ID + Start time + End time + Start offset + End offset + Sub-frames
 /// Part of ID3v2 Chapter Frame Addendum specification
-use crate::id3v2::text_encoding::decode_iso88591_string;
-use crate::id3v2::{
-    frame::{FrameContext, Id3v2Frame},
-    tools::get_frame_description
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::{
+        frame::{FrameContext, Id3v2Frame},
+        text_encoding::decode_iso88591_string,
+        tools::get_frame_description
+    }
 };
 
 /// Format a timestamp from milliseconds to "hh:mm:ss.ms" format
@@ -42,11 +47,11 @@ pub struct ChapterFrame
 impl ChapterFrame
 {
     /// Parse a CHAP frame from raw data
-    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self, String>
+    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self>
     {
         if data.is_empty()
         {
-            return Err("Chapter frame data is empty".to_string());
+            return Err(anyhow!("Chapter frame data is empty"));
         }
 
         let mut pos = 0;
@@ -59,7 +64,7 @@ impl ChapterFrame
         }
         if pos >= data.len()
         {
-            return Err("Chapter frame element ID not null-terminated".to_string());
+            return Err(anyhow!("Chapter frame element ID not null-terminated"));
         }
         let element_id = decode_iso88591_string(&data[element_id_start..pos]);
         pos += 1; // Skip null terminator
@@ -67,7 +72,7 @@ impl ChapterFrame
         // Start time (4 bytes)
         if pos + 4 > data.len()
         {
-            return Err("Chapter frame missing start time".to_string());
+            return Err(anyhow!("Chapter frame missing start time"));
         }
         let start_time = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
         pos += 4;
@@ -75,7 +80,7 @@ impl ChapterFrame
         // End time (4 bytes)
         if pos + 4 > data.len()
         {
-            return Err("Chapter frame missing end time".to_string());
+            return Err(anyhow!("Chapter frame missing end time"));
         }
         let end_time = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
         pos += 4;
@@ -83,7 +88,7 @@ impl ChapterFrame
         // Start offset (4 bytes)
         if pos + 4 > data.len()
         {
-            return Err("Chapter frame missing start offset".to_string());
+            return Err(anyhow!("Chapter frame missing start offset"));
         }
         let start_offset = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
         pos += 4;
@@ -91,7 +96,7 @@ impl ChapterFrame
         // End offset (4 bytes)
         if pos + 4 > data.len()
         {
-            return Err("Chapter frame missing end offset".to_string());
+            return Err(anyhow!("Chapter frame missing end offset"));
         }
         let end_offset = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
         pos += 4;

@@ -1,6 +1,30 @@
-use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 
-use crate::cli::DissectOptions;
+use crate::{Result, cli::DissectOptions};
+
+/// Seekable byte source that dissectors read from
+///
+/// Implemented for every `Read + Seek` type, so dissectors work on files and in-memory buffers alike.
+pub trait ReadSeek: Read + Seek
+{
+}
+
+impl<T: Read + Seek> ReadSeek for T
+{
+}
+
+/// Returns the total length of `source` in bytes, leaving its position unchanged
+///
+/// # Errors
+///
+/// Returns an error if seeking fails
+pub fn source_len(source: &mut dyn ReadSeek) -> Result<u64>
+{
+    let position = source.stream_position()?;
+    let len = source.seek(SeekFrom::End(0))?;
+    source.seek(SeekFrom::Start(position))?;
+    Ok(len)
+}
 
 /// Common trait for all media file dissectors
 pub trait MediaDissector
@@ -8,12 +32,34 @@ pub trait MediaDissector
     /// The type of media this dissector handles
     fn media_type(&self) -> &'static str;
 
-    /// Dissect the media file with specific output options
-    fn dissect_with_options(&self, file: &mut File, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>;
+    /// Dissect the media source with specific output options
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading fails or the structure cannot be dissected
+    fn dissect_with_options(&self, source: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>;
 
     /// Check if this dissector can handle the given file header
     fn can_handle(&self, header: &[u8]) -> bool;
 
     /// Get a descriptive name for this dissector
     fn name(&self) -> &'static str;
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::io::Cursor;
+
+    use super::*;
+
+    #[test]
+    fn test_source_len_preserves_position()
+    {
+        let mut source = Cursor::new(vec![0u8; 10]);
+        source.set_position(4);
+
+        assert_eq!(source_len(&mut source).unwrap(), 10);
+        assert_eq!(source.position(), 4);
+    }
 }

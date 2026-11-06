@@ -3,7 +3,12 @@ use std::fmt;
 /// Comment Frame (COMM, USLT)
 ///
 /// Structure: Text encoding + Language + Short description + Full text
-use crate::id3v2::text_encoding::{TextEncoding, split_terminated_text};
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::text_encoding::{TextEncoding, split_terminated_text}
+};
 
 #[derive(Debug, Clone)]
 pub struct CommentFrame
@@ -17,11 +22,11 @@ pub struct CommentFrame
 impl CommentFrame
 {
     /// Parse a COMM or USLT frame from raw data
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 5
         {
-            return Err("Comment frame data too short".to_string());
+            return Err(anyhow!("Comment frame data too short"));
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;

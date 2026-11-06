@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Media Header Box (mdhd)
 #[derive(Debug, Clone)]
 pub struct MediaHeaderBox
@@ -15,11 +19,11 @@ pub struct MediaHeaderBox
 impl MediaHeaderBox
 {
     /// Parse mdhd (Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("mdhd box too short".to_string());
+            return Err(anyhow!("mdhd box too short"));
         }
 
         let version = data[0];
@@ -29,7 +33,7 @@ impl MediaHeaderBox
             // 64-bit version
             if data.len() < 36
             {
-                return Err("mdhd version 1 box too short".to_string());
+                return Err(anyhow!("mdhd version 1 box too short"));
             }
 
             let creation = u64::from_be_bytes([data[4], data[5], data[6], data[7], data[8], data[9], data[10], data[11]]);
@@ -44,7 +48,7 @@ impl MediaHeaderBox
             // 32-bit version
             if data.len() < 24
             {
-                return Err("mdhd version 0 box too short".to_string());
+                return Err(anyhow!("mdhd version 0 box too short"));
             }
 
             let creation = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as u64;
@@ -58,7 +62,7 @@ impl MediaHeaderBox
         // Parse language (ISO 639-2/T language code, 3 x 5 bits)
         if data.len() < lang_offset + 2
         {
-            return Err("mdhd box too short for language".to_string());
+            return Err(anyhow!("mdhd box too short for language"));
         }
 
         let lang_code = u16::from_be_bytes([data[lang_offset], data[lang_offset + 1]]);

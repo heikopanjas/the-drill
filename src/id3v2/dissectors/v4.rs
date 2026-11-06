@@ -1,5 +1,3 @@
-use std::{fs::File, io::Read};
-
 use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
 
@@ -12,7 +10,7 @@ use crate::{
         tools::*
     },
     limits::Budget,
-    media_dissector::MediaDissector
+    media_dissector::{MediaDissector, ReadSeek, source_len}
 };
 
 /// ID3v2.4 dissector for MP3 files
@@ -66,7 +64,7 @@ impl MediaDissector for Id3v24Dissector
         "ID3v2.4"
     }
 
-    fn dissect_with_options(&self, file: &mut File, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
+    fn dissect_with_options(&self, file: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>
     {
         dissect_id3v2_4_file_with_options(file, options)
     }
@@ -117,7 +115,7 @@ fn extended_header_end(buffer: &[u8]) -> Result<usize>
 }
 
 /// Dissect an ID3v2.4 file from the beginning with specific options
-pub fn dissect_id3v2_4_file_with_options(file: &mut File, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
+pub fn dissect_id3v2_4_file_with_options(file: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>
 {
     // Read and parse ID3v2 header
     if let Some((major, minor, flags, size)) = read_id3v2_header(file)?
@@ -192,10 +190,10 @@ pub fn dissect_id3v2_4_file_with_options(file: &mut File, options: &DissectOptio
     Ok(())
 }
 
-pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
+pub fn dissect_id3v2_4_with_options(file: &mut dyn ReadSeek, tag_size: u32, flags: u8, options: &DissectOptions) -> Result<()>
 {
     // Validate the declared size before allocating, so a corrupt size cannot request memory the file cannot fill
-    check_tag_fits(file.metadata()?.len(), tag_size)?;
+    check_tag_fits(source_len(file)?, tag_size)?;
 
     // Header-only output does not need the tag body
     if options.show_data == false
@@ -216,7 +214,7 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
         | Err(e) =>
         {
             println!("{}", format!("ERROR: Failed to read tag data: {}", e).bright_red());
-            return Err(Box::new(e));
+            return Err(e.into());
         }
     }
 
@@ -249,7 +247,7 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
             | Err(e) =>
             {
                 println!("  {}", format!("ERROR: Invalid extended header: {:#}", e).bright_red());
-                return Err(e.into());
+                return Err(e);
             }
         }
     }
@@ -501,6 +499,7 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::id3_frame;
 
     #[test]
     fn test_extended_header_size_includes_itself()
@@ -536,9 +535,7 @@ mod tests
     fn test_parse_frame_after_extended_header()
     {
         let mut buffer = vec![0x00, 0x00, 0x00, 0x06, 0x01, 0x00];
-        buffer.extend(b"TIT2");
-        buffer.extend([0x00, 0x00, 0x00, 0x06, 0x00, 0x00]);
-        buffer.extend(b"\x03hello");
+        buffer.extend(id3_frame(4, b"TIT2", b"\x03hello"));
 
         let frame = parse_id3v2_4_frame(&buffer, extended_header_end(&buffer).unwrap(), &mut Budget::default()).unwrap();
         assert_eq!(frame.id, "TIT2");

@@ -1,9 +1,17 @@
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom}
+use std::io::SeekFrom;
+
+use anyhow::Context;
+
+use crate::{
+    Result,
+    id3v2::{Id3v23Dissector, Id3v24Dissector},
+    isobmff::IsobmffDissector,
+    media_dissector::{MediaDissector, ReadSeek},
+    unknown_dissector::UnknownDissector
 };
 
-use crate::{media_dissector::MediaDissector, unknown_dissector::UnknownDissector};
+/// Format dissectors in order of detection preference
+const DISSECTORS: [&dyn MediaDissector; 3] = [&Id3v23Dissector, &Id3v24Dissector, &IsobmffDissector];
 
 /// Builder for creating the appropriate dissector based on file content
 pub struct DissectorBuilder;
@@ -16,29 +24,21 @@ impl DissectorBuilder
         Self
     }
 
-    /// Analyze file header and return the appropriate dissector
-    pub fn build_for_file(&self, file: &mut File) -> Result<Box<dyn MediaDissector>, Box<dyn std::error::Error>>
+    /// Analyze the source header and return the appropriate dissector
+    ///
+    /// Falls back to the unknown-format dissector when no format matches. The source is rewound to its start.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if seeking fails or the source is too short to hold a detection header
+    pub fn build_for_file(&self, source: &mut dyn ReadSeek) -> Result<&'static dyn MediaDissector>
     {
-        // Read file header for format detection
         let mut header = [0u8; 12];
-        file.seek(SeekFrom::Start(0))?;
-        file.read_exact(&mut header)?;
-        file.seek(SeekFrom::Start(0))?; // Reset position
+        source.seek(SeekFrom::Start(0))?;
+        source.read_exact(&mut header).context("Failed to read the file header for format detection")?;
+        source.seek(SeekFrom::Start(0))?;
 
-        // Try each dissector type in order of preference
-        let dissectors: Vec<Box<dyn MediaDissector>> =
-            vec![Box::new(crate::id3v2::Id3v23Dissector), Box::new(crate::id3v2::Id3v24Dissector), Box::new(crate::isobmff::IsobmffDissector)];
-
-        for dissector in dissectors
-        {
-            if dissector.can_handle(&header) == true
-            {
-                return Ok(dissector);
-            }
-        }
-
-        // If no specific dissector found, return an unknown format dissector
-        Ok(Box::new(UnknownDissector))
+        Ok(DISSECTORS.into_iter().find(|dissector| dissector.can_handle(&header)).unwrap_or(&UnknownDissector))
     }
 }
 

@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Data Reference Box (dref)
 #[derive(Debug, Clone)]
 pub struct DataReferenceBox
@@ -11,11 +15,11 @@ pub struct DataReferenceBox
 impl DataReferenceBox
 {
     /// Parse dref (Data Reference) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("dref box too short".to_string());
+            return Err(anyhow!("dref box too short"));
         }
 
         let version = data[0];
@@ -47,11 +51,11 @@ pub struct UrlEntryBox
 impl UrlEntryBox
 {
     /// Parse url  (URL entry) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("url box too short".to_string());
+            return Err(anyhow!("url box too short"));
         }
 
         let version = data[0];
@@ -102,11 +106,11 @@ pub struct UrnEntryBox
 impl UrnEntryBox
 {
     /// Parse urn  (URN entry) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("urn box too short".to_string());
+            return Err(anyhow!("urn box too short"));
         }
 
         let version = data[0];

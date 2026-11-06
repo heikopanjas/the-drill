@@ -1,8 +1,4 @@
-use std::{
-    fmt,
-    fs::File,
-    io::{Read, Seek, SeekFrom}
-};
+use std::{fmt, io::SeekFrom};
 
 use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
@@ -12,7 +8,7 @@ use crate::{
     cli::DissectOptions,
     isobmff::{r#box::IsobmffBox, content::*, itunes_metadata::ItunesMetadata},
     limits::Budget,
-    media_dissector::MediaDissector,
+    media_dissector::{MediaDissector, ReadSeek, source_len},
     require
 };
 
@@ -215,7 +211,7 @@ impl IsobmffDissector
     ///
     /// Returns an error on I/O failure, nesting beyond the depth limit, more boxes than the node limit, truncated
     /// headers, or sizes that are smaller than the header or extend beyond the parent
-    fn parse_boxes<R: Read + Seek>(file: &mut R, start_offset: u64, end_offset: u64, depth: usize, budget: &mut Budget) -> Result<Vec<IsobmffBox>>
+    fn parse_boxes(file: &mut dyn ReadSeek, start_offset: u64, end_offset: u64, depth: usize, budget: &mut Budget) -> Result<Vec<IsobmffBox>>
     {
         let max_depth = budget.limits().max_box_depth;
         require!(depth <= max_depth, Err(anyhow!("Maximum box nesting depth of {} exceeded at offset 0x{:08X}", max_depth, start_offset)));
@@ -321,7 +317,7 @@ impl IsobmffDissector
     /// Reads and validates the box header at `offset`, returning its type, total size and header size
     ///
     /// `available` is the number of bytes left in the parent; it bounds both the header and the declared size.
-    fn read_box_header<R: Read + Seek>(file: &mut R, offset: u64, available: u64) -> Result<(String, u64, u64)>
+    fn read_box_header(file: &mut dyn ReadSeek, offset: u64, available: u64) -> Result<(String, u64, u64)>
     {
         require!(available >= 8, Err(anyhow!("Truncated box header at 0x{:08X}: only {} bytes left in parent", offset, available)));
 
@@ -373,9 +369,9 @@ impl MediaDissector for IsobmffDissector
         "ISO Base Media File Format Dissector"
     }
 
-    fn dissect_with_options(&self, file: &mut File, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
+    fn dissect_with_options(&self, file: &mut dyn ReadSeek, options: &DissectOptions) -> Result<()>
     {
-        let file_size = file.metadata()?.len();
+        let file_size = source_len(file)?;
 
         // Parse all boxes
         let mut budget = Budget::default();
@@ -447,34 +443,10 @@ mod tests
     use std::io::Cursor;
 
     use super::*;
-    use crate::limits::DissectLimits;
-
-    /// Builds a box with an ordinary 32-bit size header
-    fn isobmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8>
-    {
-        let mut bytes = (8 + payload.len() as u32).to_be_bytes().to_vec();
-        bytes.extend(kind);
-        bytes.extend(payload);
-        bytes
-    }
-
-    /// Builds a box header with an explicit size field and optional largesize, without validating either
-    fn raw_header(size: u32, kind: &[u8; 4], largesize: Option<u64>) -> Vec<u8>
-    {
-        let mut bytes = size.to_be_bytes().to_vec();
-        bytes.extend(kind);
-        if let Some(largesize) = largesize
-        {
-            bytes.extend(largesize.to_be_bytes());
-        }
-        bytes
-    }
-
-    /// Builds the 20-byte `ftyp` used as the first box of every fixture
-    fn ftyp() -> Vec<u8>
-    {
-        isobmff_box(b"ftyp", b"isom\0\0\0\0isom")
-    }
+    use crate::{
+        limits::DissectLimits,
+        test_fixtures::{ftyp, isobmff_box, raw_box_header, sample_isobmff_file}
+    };
 
     /// Runs the box walker over a whole in-memory file
     fn walk(bytes: &[u8]) -> Result<Vec<IsobmffBox>>
@@ -512,7 +484,7 @@ mod tests
     #[test]
     fn test_walk_size_zero_extends_to_parent_end()
     {
-        let mut suffix = raw_header(0, b"free", None);
+        let mut suffix = raw_box_header(0, b"free", None);
         suffix.extend([0; 4]);
         let boxes = walk(&after_ftyp(&suffix)).unwrap();
 
@@ -523,7 +495,7 @@ mod tests
     #[test]
     fn test_walk_valid_largesize()
     {
-        let mut suffix = raw_header(1, b"free", Some(20));
+        let mut suffix = raw_box_header(1, b"free", Some(20));
         suffix.extend([0; 4]);
         let boxes = walk(&after_ftyp(&suffix)).unwrap();
 
@@ -536,11 +508,11 @@ mod tests
     {
         for len in 1..8
         {
-            assert!(walk(&after_ftyp(&raw_header(8, b"free", None)[..len])).is_err(), "header length {} must be rejected", len);
+            assert!(walk(&after_ftyp(&raw_box_header(8, b"free", None)[..len])).is_err(), "header length {} must be rejected", len);
         }
         for len in 8..16
         {
-            assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(16))[..len])).is_err(), "extended header length {} must be rejected", len);
+            assert!(walk(&after_ftyp(&raw_box_header(1, b"free", Some(16))[..len])).is_err(), "extended header length {} must be rejected", len);
         }
     }
 
@@ -549,26 +521,26 @@ mod tests
     {
         for size in 2..8
         {
-            assert!(walk(&after_ftyp(&raw_header(size, b"free", None))).is_err(), "size {} must be rejected", size);
+            assert!(walk(&after_ftyp(&raw_box_header(size, b"free", None))).is_err(), "size {} must be rejected", size);
         }
         for largesize in [0, 8, 15]
         {
-            assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(largesize)))).is_err(), "largesize {} must be rejected", largesize);
+            assert!(walk(&after_ftyp(&raw_box_header(1, b"free", Some(largesize)))).is_err(), "largesize {} must be rejected", largesize);
         }
     }
 
     #[test]
     fn test_walk_overflowing_largesize_errors()
     {
-        assert!(walk(&after_ftyp(&raw_header(1, b"free", Some(u64::MAX)))).is_err());
+        assert!(walk(&after_ftyp(&raw_box_header(1, b"free", Some(u64::MAX)))).is_err());
     }
 
     #[test]
     fn test_walk_child_cannot_consume_sibling_bytes()
     {
         // The child claims 24 bytes but its parent only holds 16; the following sibling must not be consumed
-        let mut moov = raw_header(24, b"moov", None);
-        moov.extend(raw_header(24, b"free", None));
+        let mut moov = raw_box_header(24, b"moov", None);
+        moov.extend(raw_box_header(24, b"free", None));
         moov.extend(isobmff_box(b"free", &[0; 8]));
         assert!(walk(&after_ftyp(&moov)).is_err());
     }
@@ -576,7 +548,7 @@ mod tests
     #[test]
     fn test_walk_box_beyond_file_end_errors()
     {
-        assert!(walk(&after_ftyp(&raw_header(100, b"free", None))).is_err());
+        assert!(walk(&after_ftyp(&raw_box_header(100, b"free", None))).is_err());
     }
 
     #[test]
@@ -604,7 +576,7 @@ mod tests
         // Review probe stsd-zero: previously produced three identical entries from one header
         let mut payload = vec![0, 0, 0, 0];
         payload.extend(3u32.to_be_bytes());
-        payload.extend(raw_header(0, b"avc1", None));
+        payload.extend(raw_box_header(0, b"avc1", None));
         let boxes = walk(&after_ftyp(&isobmff_box(b"stsd", &payload))).unwrap();
         assert!(boxes[1].content.is_none());
     }
@@ -631,5 +603,24 @@ mod tests
         assert_eq!(boxes.len(), 2);
         assert_eq!(boxes[0].data, [1; 6]);
         assert!(boxes[1].data.is_empty());
+    }
+
+    /// Returns all boxes in `boxes` and their descendants, depth first
+    fn flatten(boxes: &[IsobmffBox]) -> Vec<&IsobmffBox>
+    {
+        boxes.iter().flat_map(|isobmff_box| std::iter::once(isobmff_box).chain(flatten(&isobmff_box.children))).collect()
+    }
+
+    #[test]
+    fn test_walk_sample_file_decodes_every_typed_box()
+    {
+        let boxes = walk(&sample_isobmff_file()).unwrap();
+        let all = flatten(&boxes);
+        let decoded: Vec<&str> = all.iter().filter(|b| b.content.is_some() || b.itunes_content.is_some()).map(|b| b.box_type.as_str()).collect();
+
+        for expected in ["ftyp", "mvhd", "tkhd", "elst", "mdhd", "hdlr", "vmhd", "url ", "stsd", "stts", "stsc", "stsz", "stco", "\u{a9}nam"]
+        {
+            assert!(decoded.contains(&expected), "'{}' was not decoded; decoded: {:?}", expected, decoded);
+        }
     }
 }

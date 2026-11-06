@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Video Media Header Box (vmhd)
 #[derive(Debug, Clone)]
 pub struct VideoMediaHeaderBox
@@ -12,11 +16,11 @@ pub struct VideoMediaHeaderBox
 impl VideoMediaHeaderBox
 {
     /// Parse vmhd (Video Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 12
         {
-            return Err("vmhd box too short".to_string());
+            return Err(anyhow!("vmhd box too short"));
         }
 
         let version = data[0];
@@ -49,11 +53,11 @@ pub struct SoundMediaHeaderBox
 impl SoundMediaHeaderBox
 {
     /// Parse smhd (Sound Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("smhd box too short".to_string());
+            return Err(anyhow!("smhd box too short"));
         }
 
         let version = data[0];
@@ -84,11 +88,11 @@ pub struct NullMediaHeaderBox
 impl NullMediaHeaderBox
 {
     /// Parse nmhd (Null Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("nmhd box too short".to_string());
+            return Err(anyhow!("nmhd box too short"));
         }
 
         let version = data[0];

@@ -1,6 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
 use crate::{
+    Result,
     id3v2::{
         frames::{
             attached_picture::AttachedPictureFrame, chapter::ChapterFrame, comment::CommentFrame, table_of_contents::TableOfContentsFrame, text::TextFrame,
@@ -120,7 +123,7 @@ impl Id3v2Frame
     /// # Errors
     ///
     /// Returns an error if a supported frame type is malformed or uses an encoding invalid for the version
-    pub fn parse_content(&mut self, context: &mut FrameContext) -> Result<(), String>
+    pub fn parse_content(&mut self, context: &mut FrameContext) -> Result<()>
     {
         let version_major = context.version_major;
 
@@ -141,7 +144,7 @@ impl Id3v2Frame
                 // Validate text encoding for this ID3v2 version
                 if text_frame.encoding.is_valid_for_version(version_major) == false
                 {
-                    return Err(format!("Text encoding {:?} is not valid for ID3v2.{}", text_frame.encoding, version_major));
+                    return Err(anyhow!("Text encoding {:?} is not valid for ID3v2.{}", text_frame.encoding, version_major));
                 }
                 Id3v2FrameContent::Text(text_frame)
             }
@@ -154,7 +157,7 @@ impl Id3v2Frame
                 // Validate text encoding for this ID3v2 version
                 if user_text_frame.encoding.is_valid_for_version(version_major) == false
                 {
-                    return Err(format!("Text encoding {:?} is not valid for ID3v2.{}", user_text_frame.encoding, version_major));
+                    return Err(anyhow!("Text encoding {:?} is not valid for ID3v2.{}", user_text_frame.encoding, version_major));
                 }
                 Id3v2FrameContent::UserText(user_text_frame)
             }
@@ -164,7 +167,7 @@ impl Id3v2Frame
                 // Validate text encoding for this ID3v2 version
                 if user_url_frame.encoding.is_valid_for_version(version_major) == false
                 {
-                    return Err(format!("Text encoding {:?} is not valid for ID3v2.{}", user_url_frame.encoding, version_major));
+                    return Err(anyhow!("Text encoding {:?} is not valid for ID3v2.{}", user_url_frame.encoding, version_major));
                 }
                 Id3v2FrameContent::UserUrl(user_url_frame)
             }
@@ -175,7 +178,7 @@ impl Id3v2Frame
                 // Validate text encoding for this ID3v2 version
                 if comment_frame.encoding.is_valid_for_version(version_major) == false
                 {
-                    return Err(format!("Text encoding {:?} is not valid for ID3v2.{}", comment_frame.encoding, version_major));
+                    return Err(anyhow!("Text encoding {:?} is not valid for ID3v2.{}", comment_frame.encoding, version_major));
                 }
                 Id3v2FrameContent::Comment(comment_frame)
             }
@@ -186,7 +189,7 @@ impl Id3v2Frame
                 // Validate text encoding for this ID3v2 version
                 if picture_frame.encoding.is_valid_for_version(version_major) == false
                 {
-                    return Err(format!("Text encoding {:?} is not valid for ID3v2.{}", picture_frame.encoding, version_major));
+                    return Err(anyhow!("Text encoding {:?} is not valid for ID3v2.{}", picture_frame.encoding, version_major));
                 }
                 Id3v2FrameContent::Picture(picture_frame)
             }

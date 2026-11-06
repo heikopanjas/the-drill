@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Edit List Box (elst)
 #[derive(Debug, Clone)]
 pub struct EditListBox
@@ -11,11 +15,11 @@ pub struct EditListBox
 impl EditListBox
 {
     /// Parse elst (Edit List) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 8
         {
-            return Err("elst box too short".to_string());
+            return Err(anyhow!("elst box too short"));
         }
 
         let version = data[0];

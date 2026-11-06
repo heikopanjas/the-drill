@@ -4,6 +4,18 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.5, library and error foundation, 15:30 CET)
+
+- migrated every fallible function from string and boxed errors to anyhow results with context; cli errors now name the file and show the cause chain
+- dissectors read from `&mut dyn ReadSeek` instead of `File`, so tests and fuzzers run on in-memory buffers
+- added `dissect_file` and `dissect_source` as library entry points; main.rs only parses arguments
+- replaced the five positional flags of `DissectOptions::from_flags` with a clap `DissectArgs` struct and `From<&DissectArgs>`; help output is unchanged
+- detection picks from a static list of dissectors instead of boxing all candidates
+- added shared fixture builders (src/test_fixtures.rs), a proptest robustness suite (tests/robustness.rs) and a cargo-fuzz crate (fuzz/) with three targets
+- first fuzz run: 5 minutes per target, 7.8 million inputs in total, no crashes, timeouts or out-of-memory reports
+- rationale: a testable library api and one error type are prerequisites for the diagnostics contract (step 04) and for systematic robustness testing
+- version bump: 3.0.4 to 3.0.5 (PATCH - internal restructuring, error message wording only)
+
 ### 2026-11-06 (v3.0.4, dissection resource limits, 14:45 CET)
 
 - fixed f04: chap/ctoc embedded frames are decoded only to depth 4 and within shared node and retained-byte budgets; a 2,000-level nesting probe dropped from 434 mib to 2.3 mib peak memory

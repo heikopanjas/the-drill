@@ -1,6 +1,8 @@
-use std::fs::File;
-
-use crate::{cli::DissectOptions, media_dissector::MediaDissector};
+use crate::{
+    Result,
+    cli::DissectOptions,
+    media_dissector::{MediaDissector, ReadSeek}
+};
 
 /// Fallback dissector for unknown file formats
 pub struct UnknownDissector;
@@ -12,7 +14,7 @@ impl MediaDissector for UnknownDissector
         "Unknown"
     }
 
-    fn dissect_with_options(&self, _file: &mut File, _options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
+    fn dissect_with_options(&self, _source: &mut dyn ReadSeek, _options: &DissectOptions) -> Result<()>
     {
         println!("Unknown format - no suitable dissector available");
         Ok(())

@@ -3,7 +3,12 @@ use std::fmt;
 /// Attached Picture Frame (APIC)
 ///
 /// Structure: Text encoding + MIME type + Picture type + Description + Picture data
-use crate::id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length};
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length}
+};
 
 #[derive(Debug, Clone)]
 pub struct AttachedPictureFrame
@@ -18,26 +23,26 @@ pub struct AttachedPictureFrame
 impl AttachedPictureFrame
 {
     /// Parse an APIC frame from raw data
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 2
         {
-            return Err("Picture frame data too short".to_string());
+            return Err(anyhow!("Picture frame data too short"));
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;
 
         // MIME type (null-terminated, ISO-8859-1)
         let mime_data = &data[1..];
-        let mime_len = find_terminator_offset(mime_data, TextEncoding::Iso88591).ok_or("Picture frame MIME type not null-terminated")?;
+        let mime_len = find_terminator_offset(mime_data, TextEncoding::Iso88591).ok_or_else(|| anyhow!("Picture frame MIME type not null-terminated"))?;
         let mime_type = decode_iso88591_string(&mime_data[..mime_len]);
 
         // Picture type (1 byte)
-        let picture_type = *mime_data.get(mime_len + 1).ok_or("Picture frame missing picture type")?;
+        let picture_type = *mime_data.get(mime_len + 1).ok_or_else(|| anyhow!("Picture frame missing picture type"))?;
 
         // Description (null-terminated according to encoding), followed by the picture data
         let description_data = &mime_data[mime_len + 2..];
-        let description_len = find_terminator_offset(description_data, encoding).ok_or("Picture frame description not properly terminated")?;
+        let description_len = find_terminator_offset(description_data, encoding).ok_or_else(|| anyhow!("Picture frame description not properly terminated"))?;
         let description = decode_text_with_encoding_simple(&description_data[..description_len], encoding)?;
         let picture_data = description_data[description_len + get_terminator_length(encoding)..].to_vec();
 

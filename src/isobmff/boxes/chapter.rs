@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// Chapter Track Reference Box (chap)
 #[derive(Debug, Clone)]
 pub struct ChapterBox
@@ -10,11 +14,11 @@ pub struct ChapterBox
 impl ChapterBox
 {
     /// Parse chap (Chapter Track Reference) box
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.len() < 4
         {
-            return Err("chap box too short".to_string());
+            return Err(anyhow!("chap box too short"));
         }
 
         let mut track_ids = Vec::new();

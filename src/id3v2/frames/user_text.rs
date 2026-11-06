@@ -3,7 +3,12 @@ use std::fmt;
 /// User-Defined Text Information Frame (TXXX)
 ///
 /// Structure: Text encoding + Description + Value
-use crate::id3v2::text_encoding::{TextEncoding, split_terminated_text};
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::text_encoding::{TextEncoding, split_terminated_text}
+};
 
 #[derive(Debug, Clone)]
 pub struct UserTextFrame
@@ -16,17 +21,17 @@ pub struct UserTextFrame
 impl UserTextFrame
 {
     /// Parse a TXXX frame from raw data
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.is_empty()
         {
-            return Err("User text frame data is empty".to_string());
+            return Err(anyhow!("User text frame data is empty"));
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2
         {
-            return Err("User text frame data too short".to_string());
+            return Err(anyhow!("User text frame data too short"));
         }
 
         let text_data = &data[1..];

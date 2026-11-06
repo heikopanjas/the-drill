@@ -1,5 +1,9 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::Result;
+
 /// iTunes metadata data type
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ItunesDataType
@@ -89,7 +93,7 @@ pub struct ItunesMetadata
 impl ItunesMetadata
 {
     /// Parse iTunes metadata from a 'data' box
-    pub fn parse(box_type: &str, data: &[u8]) -> Result<Self, String>
+    pub fn parse(box_type: &str, data: &[u8]) -> Result<Self>
     {
         // iTunes data box structure:
         // - Version (1 byte)
@@ -99,7 +103,7 @@ impl ItunesMetadata
 
         if data.len() < 8
         {
-            return Err("iTunes data box too short".to_string());
+            return Err(anyhow!("iTunes data box too short"));
         }
 
         let _version = data[0];
@@ -155,7 +159,7 @@ impl ItunesMetadata
                     | 2 => i16::from_be_bytes([payload[0], payload[1]]) as i64,
                     | 4 => i32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as i64,
                     | 8 => i64::from_be_bytes([payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6], payload[7]]),
-                    | _ => return Err(format!("Invalid signed integer size: {} bytes", payload.len()))
+                    | _ => return Err(anyhow!("Invalid signed integer size: {} bytes", payload.len()))
                 };
                 ItunesContent::Integer(value)
             }
@@ -183,7 +187,7 @@ impl ItunesMetadata
                     | 2 => u16::from_be_bytes([payload[0], payload[1]]) as u64,
                     | 4 => u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as u64,
                     | 8 => u64::from_be_bytes([payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6], payload[7]]),
-                    | _ => return Err(format!("Invalid unsigned integer size: {} bytes", payload.len()))
+                    | _ => return Err(anyhow!("Invalid unsigned integer size: {} bytes", payload.len()))
                 };
                 ItunesContent::UnsignedInteger(value)
             }

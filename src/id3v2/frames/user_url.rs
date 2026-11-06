@@ -3,7 +3,12 @@ use std::fmt;
 /// User-Defined URL Link Frame (WXXX)
 ///
 /// Structure: Text encoding + Description + URL
-use crate::id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_text_terminator};
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_text_terminator}
+};
 
 #[derive(Debug, Clone)]
 pub struct UserUrlFrame
@@ -16,17 +21,17 @@ pub struct UserUrlFrame
 impl UserUrlFrame
 {
     /// Parse a WXXX frame from raw data
-    pub fn parse(data: &[u8]) -> Result<Self, String>
+    pub fn parse(data: &[u8]) -> Result<Self>
     {
         if data.is_empty()
         {
-            return Err("User URL frame data is empty".to_string());
+            return Err(anyhow!("User URL frame data is empty"));
         }
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2
         {
-            return Err("User URL frame data too short".to_string());
+            return Err(anyhow!("User URL frame data too short"));
         }
 
         let text_data = &data[1..];

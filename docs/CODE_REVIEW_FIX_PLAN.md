@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); step 03 done (v3.0.5); remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -603,7 +603,20 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   buffering. Acceptance: nested/large/truncated fixtures stay within documented
   budgets and report limit exhaustion. Files: ID3v2 tools/dissectors/frames and
   ISOBMFF dissector. Depends on 01; later lazy payload work can be a second patch.
-- [ ] **03 — Shared library/error foundation (F24/F25).** Add anyhow to
+- [x] **03 — Shared library/error foundation (F24/F25).** Done in 3.0.5: every
+  fallible function returns `anyhow::Result` (`String` and `Box<dyn Error>`
+  errors are gone); dissectors read `&mut dyn ReadSeek`; `dissect_file` and
+  `dissect_source` are the public entry points and `main.rs` only parses the
+  CLI; `DissectArgs` (clap `Args`) converts into `DissectOptions`; detection
+  uses a static dissector list. Shared fixtures live in `src/test_fixtures.rs`;
+  `tests/robustness.rs` holds 6 proptest properties; `fuzz/` has three
+  cargo-fuzz targets. First fuzz run (2026-11-06, cargo-fuzz 0.13.2, 5 minutes
+  per target in parallel, seeded with the fixture samples, max input 16 KiB,
+  10 s timeout): `dissect_any` 3.9M runs, `dissect_isobmff` 1.7M runs,
+  `dissect_id3v2` 2.2M runs; no crashes, timeouts or out-of-memory reports. `require!` semantics are tested. Rendering still
+  prints during dissection, so robustness and fuzz runs write to stdout until
+  step 04. Original step text follows.
+  **03 — Shared library/error foundation (F24/F25).** Add anyhow to
   Cargo.toml/Cargo.lock and `pub use anyhow::Result;` plus the documented exported
   require! macro to src/lib.rs. Organize private modules before public re-exports
   and any remaining aliases; make main.rs delegate to the library. Migrate

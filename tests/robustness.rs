@@ -1,0 +1,78 @@
+//! Robustness properties: arbitrary and mutated input never panics and always terminates
+
+use std::io::Cursor;
+
+use proptest::{collection::vec, option, prelude::*};
+use the_drill::{DissectOptions, Result, dissect_source};
+
+#[path = "../src/test_fixtures.rs"] mod fixtures;
+
+/// Detects and dissects `bytes` as a complete in-memory file with every output section enabled
+fn dissect(bytes: &[u8]) -> Result<()>
+{
+    dissect_source(&mut Cursor::new(bytes), &DissectOptions::ALL)
+}
+
+/// Generates copies of `base` with up to 8 random byte overwrites and an optional truncation
+fn mutated(base: Vec<u8>) -> impl Strategy<Value = Vec<u8>>
+{
+    let len = base.len();
+    (vec((0..len, any::<u8>()), 1..8), option::of(0..len)).prop_map(move |(edits, truncation)| {
+        let mut bytes = base.clone();
+        for (index, value) in edits
+        {
+            bytes[index] = value;
+        }
+        if let Some(len) = truncation
+        {
+            bytes.truncate(len);
+        }
+        bytes
+    })
+}
+
+#[test]
+fn test_valid_samples_dissect_successfully()
+{
+    dissect(&fixtures::sample_isobmff_file()).unwrap();
+    dissect(&fixtures::sample_id3_tag(3)).unwrap();
+    dissect(&fixtures::sample_id3_tag(4)).unwrap();
+}
+
+proptest! {
+    #[test]
+    fn test_arbitrary_bytes_never_panic(bytes in vec(any::<u8>(), 0..1024))
+    {
+        let _ = dissect(&bytes);
+    }
+
+    #[test]
+    fn test_arbitrary_boxes_after_ftyp_never_panic(payload in vec(any::<u8>(), 0..1024))
+    {
+        let _ = dissect(&[fixtures::ftyp(), payload].concat());
+    }
+
+    #[test]
+    fn test_arbitrary_id3_bodies_never_panic(version in 3u8..=4, flags in any::<u8>(), body in vec(any::<u8>(), 0..1024))
+    {
+        let _ = dissect(&fixtures::id3_tag(version, flags, &body));
+    }
+
+    #[test]
+    fn test_mutated_isobmff_never_panics(bytes in mutated(fixtures::sample_isobmff_file()))
+    {
+        let _ = dissect(&bytes);
+    }
+
+    #[test]
+    fn test_mutated_id3v2_3_never_panics(bytes in mutated(fixtures::sample_id3_tag(3)))
+    {
+        let _ = dissect(&bytes);
+    }
+
+    #[test]
+    fn test_mutated_id3v2_4_never_panics(bytes in mutated(fixtures::sample_id3_tag(4)))
+    {
+        let _ = dissect(&bytes);
+    }
+}

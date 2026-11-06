@@ -1,11 +1,16 @@
 use std::fmt;
 
-use crate::id3v2::frame::{FrameContext, Id3v2Frame};
+use anyhow::anyhow;
+
 /// Table of Contents Frame (CTOC)
 ///
 /// Structure: Element ID + TOC flags + Entry count + Child element IDs + Sub-frames
 /// Part of ID3v2 Chapter Frame Addendum specification
 use crate::id3v2::text_encoding::decode_iso88591_string;
+use crate::{
+    Result,
+    id3v2::frame::{FrameContext, Id3v2Frame}
+};
 
 #[derive(Debug, Clone)]
 pub struct TableOfContentsFrame
@@ -25,11 +30,11 @@ pub struct TableOfContentsFrame
 impl TableOfContentsFrame
 {
     /// Parse a CTOC frame from raw data
-    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self, String>
+    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self>
     {
         if data.is_empty()
         {
-            return Err("Table of contents frame data is empty".to_string());
+            return Err(anyhow!("Table of contents frame data is empty"));
         }
 
         let mut pos = 0;
@@ -42,7 +47,7 @@ impl TableOfContentsFrame
         }
         if pos >= data.len()
         {
-            return Err("TOC frame element ID not null-terminated".to_string());
+            return Err(anyhow!("TOC frame element ID not null-terminated"));
         }
         let element_id = decode_iso88591_string(&data[element_id_start..pos]);
         pos += 1; // Skip null terminator
@@ -50,7 +55,7 @@ impl TableOfContentsFrame
         // TOC flags (1 byte)
         if pos >= data.len()
         {
-            return Err("TOC frame missing flags".to_string());
+            return Err(anyhow!("TOC frame missing flags"));
         }
         let flags = data[pos];
         pos += 1;
@@ -61,7 +66,7 @@ impl TableOfContentsFrame
         // Entry count (1 byte)
         if pos >= data.len()
         {
-            return Err("TOC frame missing entry count".to_string());
+            return Err(anyhow!("TOC frame missing entry count"));
         }
         let entry_count = data[pos];
         pos += 1;
@@ -77,7 +82,7 @@ impl TableOfContentsFrame
             }
             if pos >= data.len()
             {
-                return Err("TOC frame child element ID not null-terminated".to_string());
+                return Err(anyhow!("TOC frame child element ID not null-terminated"));
             }
             let child_id = decode_iso88591_string(&data[id_start..pos]);
             child_element_ids.push(child_id);
