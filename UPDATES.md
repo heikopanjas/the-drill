@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.12.0, item metadata boxes, 17:27 CET)
+
+- added typed decoders for pitm, infe (versions 0 to 3), iloc (versions 0 to 2, field widths validated), iref (with its version-dependent reference boxes), ipma, ispe, pixi, irot, imir, auxC, xml and bxml; iinf is a container with a decoded prefix, iprp and ipco are containers
+- added src/isobmff/item_check.rs: item ids of pitm, iloc, iref and ipma must have a unique infe entry, ipma property indexes must exist in ipco, and file and idat extents must fit
+- fixed a resource exhaustion from 3.9.0: a trun without per-sample fields (and a senc without ivs and subsamples) allocated one record per declared sample, so a 50-byte file declaring 4294967295 samples did not finish; such records are no longer materialized, the protection checks look sizes up on demand, and iloc rejects several extents without fields
+- rationale: step 14 family f of the review fix plan; checked against apple heic files written by sips (tile grid, idat, alpha auxiliary item) and ffmpeg avif files; families g and h remain
+- version bump: 3.11.0 to 3.12.0 (MINOR - new decoded output and checks)
+
 ### 2026-11-06 (v3.11.0, common encryption boxes, 16:43 CET)
 
 - added typed decoders for frma, schm, tenc (versions 0 and 1 with pattern and constant iv), pssh (versions 0 and 1 with key ids and well-known system names), senc, saiz and saio

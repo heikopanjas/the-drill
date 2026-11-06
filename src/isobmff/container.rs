@@ -3,7 +3,7 @@
 use crate::{
     Result,
     isobmff::{
-        content::{DataReferenceBox, IsobmffContent, ItemProtectionBox, MetaBox, SampleDescriptionBox},
+        content::{DataReferenceBox, IsobmffContent, ItemInfoBox, ItemProtectionBox, MetaBox, SampleDescriptionBox},
         fourcc::FourCc,
         sample_entry::{SampleEntry, VISUAL_PREFIX_LEN}
     }
@@ -26,6 +26,8 @@ pub enum ContainerKind
     Meta,
     /// Child of `ilst`: an iTunes metadata item holding `data`, `mean` and `name` boxes
     MetadataItem,
+    /// `iinf`: FullBox header and an entry count of 16 or 32 bits, then `infe` entries
+    ItemInfo,
     /// `stsd`: FullBox header and entry count, then the sample entries
     SampleDescription,
     /// Sample entry of a video track: the visual fields, then codec configuration boxes
@@ -74,7 +76,8 @@ impl ContainerKind
         match box_type.as_bytes()
         {
             | b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"mvex" | b"moof" | b"traf" | b"mfra" | b"sinf" | b"rinf" | b"udta" |
-            b"tref" | b"ilst" | b"trgr" | b"grpl" | b"schi" | b"wave" => Some(ContainerKind::Plain),
+            b"tref" | b"ilst" | b"trgr" | b"grpl" | b"schi" | b"wave" | b"iprp" | b"ipco" => Some(ContainerKind::Plain),
+            | b"iinf" => Some(ContainerKind::ItemInfo),
             | b"stsd" => Some(ContainerKind::SampleDescription),
             | b"dref" => Some(ContainerKind::DataReference),
             | b"ipro" => Some(ContainerKind::ItemProtection),
@@ -118,6 +121,15 @@ impl ContainerKind
             {
                 let meta = MetaBox::parse(payload)?;
                 ContainerPrefix { len: meta.prefix_len(), declared_children: None, content: Some(IsobmffContent::Meta(meta)) }
+            }
+            | ContainerKind::ItemInfo =>
+            {
+                let iinf = ItemInfoBox::parse(payload)?;
+                ContainerPrefix {
+                    len:               iinf.prefix_len(),
+                    declared_children: Some(u64::from(iinf.entry_count)),
+                    content:           Some(IsobmffContent::ItemInfo(iinf))
+                }
             }
             | ContainerKind::SampleDescription =>
             {

@@ -114,7 +114,16 @@ impl SampleEncryptionBox
             };
         check_records_fit(&reader, u64::from(senc.sample_count) * min_record, senc.sample_count)?;
 
-        senc.samples = (0..senc.sample_count)
+        // Records without IV and subsamples take no bytes; they are not materialized, so a count alone allocates nothing
+        let record_count = if min_record == 0
+        {
+            0
+        }
+        else
+        {
+            senc.sample_count
+        };
+        senc.samples = (0..record_count)
             .map(|_| {
                 let iv = reader.bytes(usize::from(iv_size))?.to_vec();
                 let subsamples = if with_subsamples == true
@@ -158,6 +167,10 @@ impl fmt::Display for SampleEncryptionBox
             return writeln!(f, "Records: {} bytes (not decoded: the IV size comes from a 'tenc' box that was not found for this track)", self.records_len);
         };
         writeln!(f, "Per-Sample IV Size: {} bytes", iv_size)?;
+        if self.samples.is_empty() == true && self.sample_count > 0
+        {
+            return writeln!(f, "Records: none (no per-sample IVs and no subsamples)");
+        }
         write_entries(f, &self.samples, |sample| {
             let iv: String = sample.iv.iter().map(|byte| format!("{:02X}", byte)).collect();
             let mut text = if iv.is_empty() == true
@@ -363,6 +376,8 @@ mod tests
 
         assert!(SampleEncryptionBox::parse_with_iv_size(&senc(2, 2, &records[..31]), 8, &mut Vec::new()).is_err());
         assert!(SampleEncryptionBox::parse_with_iv_size(&senc(0, u32::MAX, &[]), 16, &mut Vec::new()).is_err());
+        let empty = SampleEncryptionBox::parse_with_iv_size(&senc(0, u32::MAX, &[]), 0, &mut problems).unwrap();
+        assert_eq!((empty.sample_count, empty.samples.len()), (u32::MAX, 0));
         let ivs_only = SampleEncryptionBox::parse_with_iv_size(&senc(0, 2, &[1; 16]), 8, &mut problems).unwrap();
         assert_eq!(ivs_only.samples[1].iv, [1; 8]);
         SampleEncryptionBox::parse(&senc(5, 0, &[]), &mut problems).unwrap();

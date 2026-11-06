@@ -38,6 +38,7 @@ fn test_valid_samples_dissect_without_diagnostics()
         fixtures::sample_isobmff_file(),
         fixtures::sample_fragmented_file(),
         fixtures::sample_protected_fragment(10, 0),
+        fixtures::sample_item_file(1, 2, 0),
         fixtures::sample_id3_tag(3),
         fixtures::sample_id3_tag(4)
     ]
@@ -46,6 +47,17 @@ fn test_valid_samples_dissect_without_diagnostics()
         assert!(dissection.report.diagnostics().is_empty(), "{:?}", dissection.report.diagnostics());
         dissection.render(&DissectOptions::ALL, &mut sink()).unwrap();
     }
+}
+
+#[test]
+fn test_huge_counts_of_empty_records_finish_quickly()
+{
+    // Track runs without per-sample fields take no bytes per sample, so a 4-byte count may declare billions of samples
+    let trun = fixtures::isobmff_box(b"trun", &fixtures::full_box_payload(0, 0, &u32::MAX.to_be_bytes()));
+    let bytes = [fixtures::ftyp(), fixtures::isobmff_box(b"moof", &fixtures::isobmff_box(b"traf", &trun))].concat();
+    let started = std::time::Instant::now();
+    let _ = dissect(&bytes);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
 }
 
 proptest! {
@@ -81,6 +93,12 @@ proptest! {
 
     #[test]
     fn test_mutated_protected_isobmff_never_panics(bytes in mutated(fixtures::sample_protected_fragment(10, 0)))
+    {
+        let _ = dissect(&bytes);
+    }
+
+    #[test]
+    fn test_mutated_item_file_never_panics(bytes in mutated(fixtures::sample_item_file(1, 2, 0)))
     {
         let _ = dissect(&bytes);
     }

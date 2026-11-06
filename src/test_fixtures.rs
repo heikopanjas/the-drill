@@ -231,6 +231,36 @@ pub fn sample_protected_fragment(subsample_bytes: u16, saio_shift: u32) -> Vec<u
     [ftyp(), moov, moof, isobmff_box(b"mdat", &[0; 20])].concat()
 }
 
+/// Builds a small HEIF-style image file: a `meta` box with two items whose data is in `mdat`
+///
+/// Item 1 is an `hvc1` image with the properties `ispe` and `pixi`, item 2 an `Exif` block describing it. `primary`
+/// names the primary item, `property` the second property index of item 1, and `extent_overrun` extends the extent
+/// of item 1 beyond its data.
+pub fn sample_item_file(primary: u16, property: u8, extent_overrun: u32) -> Vec<u8>
+{
+    let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"pict", &[0; 12], b"\0"].concat()));
+    let pitm = isobmff_box(b"pitm", &full_box_payload(0, 0, &primary.to_be_bytes()));
+    let infe = |id: u8, item_type: &[u8; 4]| isobmff_box(b"infe", &full_box_payload(2, 0, &[&[0, id, 0, 0][..], item_type, b"\0"].concat()));
+    let iinf = isobmff_box(b"iinf", &[full_box_payload(0, 0, &[0, 2]), infe(1, b"hvc1"), infe(2, b"Exif")].concat());
+    let iref = isobmff_box(b"iref", &[full_box_payload(0, 0, &[]), isobmff_box(b"cdsc", &[0, 2, 0, 1, 0, 1])].concat());
+    let ipco = isobmff_box(
+        b"ipco",
+        &[isobmff_box(b"ispe", &full_box_payload(0, 0, &[0, 0, 0, 64, 0, 0, 0, 48])), isobmff_box(b"pixi", &full_box_payload(0, 0, &[3, 8, 8, 8]))].concat()
+    );
+    let ipma = isobmff_box(b"ipma", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 1, 2, 0x81, property]));
+    let iprp = isobmff_box(b"iprp", &[ipco, ipma].concat());
+
+    // iloc version 0 with 4-byte offsets and lengths: item 1 has 16 bytes of data, item 2 has 8
+    let iloc = |data_start: u32| {
+        let item = |id: u8, offset: u32, length: u32| [&[0, id, 0, 0, 0, 1][..], &offset.to_be_bytes(), &length.to_be_bytes()].concat();
+        isobmff_box(b"iloc", &full_box_payload(0, 0, &[&[0x44, 0x00, 0, 2][..], &item(1, data_start, 16 + extent_overrun), &item(2, data_start + 16, 8)].concat()))
+    };
+    let meta_len = |iloc_len: usize| 8 + 4 + hdlr.len() + pitm.len() + iloc_len + iinf.len() + iref.len() + iprp.len();
+    let data_start = (ftyp().len() + meta_len(iloc(0).len()) + 8) as u32;
+    let meta = isobmff_box(b"meta", &[full_box_payload(0, 0, &[]), hdlr, pitm, iloc(data_start), iinf, iref, iprp].concat());
+    [ftyp(), meta, isobmff_box(b"mdat", &[0x5A; 24])].concat()
+}
+
 /// Builds an ID3v2 tag of the given version covering every frame type with a typed decoder
 pub fn sample_id3_tag(version: u8) -> Vec<u8>
 {

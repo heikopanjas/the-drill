@@ -12,6 +12,7 @@ pub mod dissector;
 pub mod fields;
 pub mod fourcc;
 pub mod fragment_check;
+pub mod item_check;
 pub mod itunes_metadata;
 pub mod protection_check;
 pub mod sample_entry;
@@ -38,7 +39,11 @@ pub mod boxes
     pub mod handler;
     pub mod hdr_metadata;
     pub mod hevc_configuration;
+    pub mod item_info;
+    pub mod item_location;
+    pub mod item_properties;
     pub mod item_protection;
+    pub mod item_reference;
     pub mod keys;
     pub mod media_header;
     pub mod media_info_header;
@@ -60,6 +65,7 @@ pub mod boxes
     pub mod track_header;
     pub mod visual_properties;
     pub mod vp_configuration;
+    pub mod xml_metadata;
 }
 
 // Re-export commonly used types for convenience

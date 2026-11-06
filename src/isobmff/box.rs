@@ -144,6 +144,15 @@ pub fn get_box_description(box_type: &FourCc) -> &'static str
         | b"pitm" => "Primary Item",
         | b"idat" => "Item Data",
         | b"iref" => "Item Reference",
+        | b"infe" => "Item Information Entry",
+        | b"iprp" => "Item Properties",
+        | b"ipco" => "Item Property Container",
+        | b"ipma" => "Item Property Association",
+        | b"ispe" => "Image Spatial Extents",
+        | b"pixi" => "Pixel Information",
+        | b"irot" => "Image Rotation",
+        | b"imir" => "Image Mirror",
+        | b"auxC" => "Auxiliary Type",
 
         // User data box children
         | b"cprt" => "Copyright",

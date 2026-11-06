@@ -260,6 +260,9 @@ pub struct TrackRunBox
     /// Offset of the first sample's data from the base data offset
     pub data_offset:        Option<i32>,
     pub first_sample_flags: Option<SampleFlags>,
+    pub sample_count:       u32,
+    /// Per-sample records; empty when the flags announce no per-sample fields, because such records take no bytes and
+    /// a count alone must not allocate one entry per sample
     pub samples:            Vec<TrackRunSample>
 }
 
@@ -286,7 +289,15 @@ impl TrackRunBox
         let record_len = per_sample.iter().filter(|&&flag| flags & flag != 0).count() as u64 * 4;
         check_records_fit(&reader, u64::from(sample_count) * record_len, sample_count)?;
 
-        let samples = (0..sample_count)
+        let record_count = if record_len == 0
+        {
+            0
+        }
+        else
+        {
+            sample_count
+        };
+        let samples = (0..record_count)
             .map(|_| {
                 Ok(TrackRunSample {
                     duration:           read_if_flag(&mut reader, flags, TRUN_SAMPLE_DURATION)?,
@@ -311,19 +322,71 @@ impl TrackRunBox
             problems.push("first-sample flags and per-sample flags must not both be present".to_string());
         }
 
-        Ok(TrackRunBox { version, flags, data_offset, first_sample_flags, samples })
+        Ok(TrackRunBox { version, flags, data_offset, first_sample_flags, sample_count, samples })
+    }
+
+    /// Returns whether every sample record has a duration
+    pub fn has_durations(&self) -> bool
+    {
+        self.flags & TRUN_SAMPLE_DURATION != 0
+    }
+
+    /// Returns whether every sample record has a size
+    pub fn has_sizes(&self) -> bool
+    {
+        self.flags & TRUN_SAMPLE_SIZE != 0
     }
 
     /// Returns the sum of the per-sample durations, if the run has them
     pub fn total_duration(&self) -> Option<u64>
     {
-        self.samples.iter().map(|sample| sample.duration.map(u64::from)).sum()
+        if self.has_durations() == true
+        {
+            self.samples.iter().map(|sample| sample.duration.map(u64::from)).sum()
+        }
+        else
+        {
+            None
+        }
     }
 
     /// Returns the sum of the per-sample sizes, if the run has them
     pub fn total_size(&self) -> Option<u64>
     {
-        self.samples.iter().map(|sample| sample.size.map(u64::from)).sum()
+        if self.has_sizes() == true
+        {
+            self.samples.iter().map(|sample| sample.size.map(u64::from)).sum()
+        }
+        else
+        {
+            None
+        }
+    }
+
+    /// Returns the size of sample `index`: its own size, or `default` when the records have no sizes
+    pub fn size_of(&self, index: usize, default: Option<u32>) -> Option<u64>
+    {
+        if self.has_sizes() == true
+        {
+            self.samples.get(index).and_then(|sample| sample.size).map(u64::from)
+        }
+        else
+        {
+            default.map(u64::from)
+        }
+    }
+
+    /// Returns the total size of the samples, using `default` when the records have no sizes
+    pub fn data_len(&self, default: Option<u32>) -> Option<u64>
+    {
+        if self.has_sizes() == true
+        {
+            self.total_size()
+        }
+        else
+        {
+            default.map(|size| u64::from(size) * u64::from(self.sample_count))
+        }
     }
 }
 
@@ -332,7 +395,11 @@ impl fmt::Display for TrackRunBox
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         writeln!(f, "Version: {}", self.version)?;
-        writeln!(f, "Sample Count: {}", self.samples.len())?;
+        writeln!(f, "Sample Count: {}", self.sample_count)?;
+        if self.samples.is_empty() == true && self.sample_count > 0
+        {
+            writeln!(f, "Per-Sample Fields: none; every sample uses the defaults")?;
+        }
         if let Some(offset) = self.data_offset
         {
             writeln!(f, "Data Offset: {}", offset)?;
@@ -457,7 +524,10 @@ mod tests
 
         let mut problems = Vec::new();
         let no_records = TrackRunBox::parse(&payload(0, 0, &[1000]), &mut problems).unwrap();
-        assert_eq!((no_records.samples.len(), no_records.total_duration()), (1000, None));
+        assert_eq!((no_records.sample_count, no_records.samples.len(), no_records.total_duration()), (1000, 0, None));
+        // A count without per-sample fields allocates nothing, however large it is
+        let huge = TrackRunBox::parse(&payload(0, 0, &[u32::MAX]), &mut problems).unwrap();
+        assert_eq!((huge.sample_count, huge.samples.len(), huge.data_len(Some(2))), (u32::MAX, 0, Some(2 * u64::from(u32::MAX))));
 
         TrackRunBox::parse(&payload(0, TRUN_FIRST_SAMPLE_FLAGS | TRUN_SAMPLE_FLAGS, &[1, 0, 0]), &mut problems).unwrap();
         assert_eq!(problems, ["first-sample flags and per-sample flags must not both be present"]);

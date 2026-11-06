@@ -20,6 +20,7 @@ use crate::{
         fields::format_uuid,
         fourcc::FourCc,
         fragment_check::check_fragments,
+        item_check::check_items,
         protection_check::check_protection,
         sample_entry::sample_entry_kind,
         track_check::check_tracks
@@ -537,6 +538,18 @@ impl IsobmffDissector
             | b"urn " => |data, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
             | b"chap" => |data, _, problems| ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
             | b"keys" => |data, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
+            | b"pitm" => |data, _, problems| PrimaryItemBox::parse(data, problems).map(IsobmffContent::PrimaryItem),
+            | b"infe" => |data, _, problems| ItemInfoEntryBox::parse(data, problems).map(IsobmffContent::ItemInfoEntry),
+            | b"iloc" => |data, _, problems| ItemLocationBox::parse(data, problems).map(IsobmffContent::ItemLocation),
+            | b"iref" => |data, _, problems| ItemReferenceBox::parse(data, problems).map(IsobmffContent::ItemReference),
+            | b"ipma" => |data, _, problems| ItemPropertyAssociationBox::parse(data, problems).map(IsobmffContent::ItemPropertyAssociation),
+            | b"ispe" => |data, _, problems| ImageSpatialExtentsBox::parse(data, problems).map(IsobmffContent::ImageSpatialExtents),
+            | b"pixi" => |data, _, problems| PixelInformationBox::parse(data, problems).map(IsobmffContent::PixelInformation),
+            | b"irot" => |data, _, problems| ImageTransformBox::parse_rotation(data, problems).map(IsobmffContent::ImageTransform),
+            | b"imir" => |data, _, problems| ImageTransformBox::parse_mirror(data, problems).map(IsobmffContent::ImageTransform),
+            | b"auxC" => |data, _, problems| AuxiliaryTypeBox::parse(data, problems).map(IsobmffContent::AuxiliaryType),
+            | b"xml " => |data, _, problems| XmlBox::parse_text(data, problems).map(IsobmffContent::Xml),
+            | b"bxml" => |data, _, problems| XmlBox::parse_binary(data, problems).map(IsobmffContent::Xml),
             | b"frma" => |data, _, problems| OriginalFormatBox::parse(data, problems).map(IsobmffContent::OriginalFormat),
             | b"schm" => |data, _, problems| SchemeTypeBox::parse(data, problems).map(IsobmffContent::SchemeType),
             | b"tenc" => |data, _, problems| TrackEncryptionBox::parse(data, problems).map(IsobmffContent::TrackEncryption),
@@ -692,6 +705,7 @@ impl MediaDissector for IsobmffDissector
         check_protection(&mut boxes, source, session).context("Failed to read sample encryption records")?;
         check_tracks(&boxes, file_size, &mut session.report);
         check_fragments(&boxes, file_size, &mut session.report);
+        check_items(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
     }
 
@@ -1263,6 +1277,15 @@ mod tests
             ("senc undefined flags", isobmff_box(b"senc", &full_box_payload(0, 1, &[0; 4])), true, vec![Malformed]),
             ("saiz sizes missing", isobmff_box(b"saiz", &full_box_payload(0, 0, &[0, 0, 0, 0, 2])), false, vec![Malformed]),
             ("saio version 2", isobmff_box(b"saio", &full_box_payload(2, 0, &[0; 4])), false, vec![Unsupported]),
+            ("pitm truncated", isobmff_box(b"pitm", &full_box_payload(1, 0, &[0, 1])), false, vec![Malformed]),
+            ("iinf version 2", isobmff_box(b"iinf", &full_box_payload(2, 0, &[0, 0])), false, vec![Unsupported]),
+            ("infe version 4", isobmff_box(b"infe", &full_box_payload(4, 0, &[0; 8])), false, vec![Unsupported]),
+            ("iloc invalid width", isobmff_box(b"iloc", &full_box_payload(0, 0, &[0x33, 0, 0, 0])), false, vec![Malformed]),
+            ("iref bad child size", isobmff_box(b"iref", &full_box_payload(0, 0, &[0, 0, 0, 4, b'd', b'i', b'm', b'g'])), false, vec![Malformed]),
+            ("ipma truncated", isobmff_box(b"ipma", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 1, 1])), false, vec![Malformed]),
+            ("ispe trailing", isobmff_box(b"ispe", &full_box_payload(0, 0, &[0; 9])), true, vec![Malformed]),
+            ("irot reserved", isobmff_box(b"irot", &[0x10]), true, vec![Malformed]),
+            ("xml invalid utf-8", isobmff_box(b"xml ", &full_box_payload(0, 0, b"\xFF")), true, vec![Malformed]),
             ("mehd version 2", isobmff_box(b"mehd", &full_box_payload(2, 0, &[0; 8])), false, vec![Unsupported]),
             ("trex track 0", isobmff_box(b"trex", &full_box_payload(0, 0, &[&[0; 7][..], &[1], &[0; 12]].concat())), true, vec![Malformed]),
             ("mfhd sequence 0", isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0; 4])), true, vec![Malformed]),

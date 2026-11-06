@@ -59,7 +59,7 @@ pub fn check_protection(boxes: &mut [IsobmffBox], source: &mut dyn ReadSeek, ses
             {
                 let sizes = stbl.children.iter().find_map(|child| match &child.content
                 {
-                    | Some(IsobmffContent::SampleSize(stsz)) => Some(sample_sizes(stsz)),
+                    | Some(IsobmffContent::SampleSize(stsz)) => Some(SampleSizes::of_table(stsz)),
                     | _ => None
                 });
                 // Offsets in a sample table are file offsets
@@ -80,7 +80,7 @@ pub fn check_protection(boxes: &mut [IsobmffBox], source: &mut dyn ReadSeek, ses
                         None
                     }
                 );
-                let sizes = run_sample_sizes(traf, tfhd, tracks.default_sizes.get(&tfhd.track_id).copied());
+                let sizes = Some(SampleSizes::of_runs(traf, tfhd, tracks.default_sizes.get(&tfhd.track_id).copied()));
                 check_aux_info(traf, &child_path(&path, "traf"), base, sizes, &mut session.report);
             }
         }
@@ -205,39 +205,67 @@ fn decode_records(container: &mut IsobmffBox, path: &str, iv_size: Option<u8>, s
     Ok(())
 }
 
-/// Returns the size of every sample of a sample size table
-fn sample_sizes(stsz: &SampleSizeBox) -> Vec<u64>
+/// Sample count and size lookup of a sample table or track fragment
+///
+/// Sizes are looked up on demand: a table that declares a shared size, or runs that use default sizes, may declare
+/// billions of samples without storing a byte per sample.
+struct SampleSizes<'a>
 {
-    if stsz.sample_size != 0
-    {
-        vec![u64::from(stsz.sample_size); stsz.sample_count as usize]
-    }
-    else
-    {
-        stsz.entry_sizes.iter().map(|&size| u64::from(size)).collect()
-    }
+    count:   u64,
+    /// Returns the size of the sample at an index, if it is known
+    size_of: Box<dyn Fn(usize) -> Option<u64> + 'a>
 }
 
-/// Returns the size of every sample of the runs of `traf`, if every size is known
-fn run_sample_sizes(traf: &IsobmffBox, tfhd: &TrackFragmentHeaderBox, trex_default: Option<u32>) -> Option<Vec<u64>>
+impl<'a> SampleSizes<'a>
 {
-    let default = tfhd.default_sample_size.or(trex_default);
-    traf.children
-        .iter()
-        .filter_map(|child| match &child.content
+    /// Returns the sizes of a sample size table
+    fn of_table(stsz: &'a SampleSizeBox) -> Self
+    {
+        let size_of: Box<dyn Fn(usize) -> Option<u64> + 'a> = if stsz.sample_size != 0
         {
-            | Some(IsobmffContent::TrackRun(trun)) => Some(trun),
-            | _ => None
-        })
-        .flat_map(|trun: &TrackRunBox| trun.samples.iter())
-        .map(|sample| sample.size.or(default).map(u64::from))
-        .collect()
+            Box::new(move |_| Some(u64::from(stsz.sample_size)))
+        }
+        else
+        {
+            Box::new(move |index| stsz.entry_sizes.get(index).map(|&size| u64::from(size)))
+        };
+        SampleSizes { count: u64::from(stsz.sample_count), size_of }
+    }
+
+    /// Returns the sizes of the samples of the runs of `traf`, with the `tfhd` or `trex` default for runs without sizes
+    fn of_runs(traf: &'a IsobmffBox, tfhd: &'a TrackFragmentHeaderBox, trex_default: Option<u32>) -> Self
+    {
+        let runs: Vec<&TrackRunBox> = traf
+            .children
+            .iter()
+            .filter_map(|child| match &child.content
+            {
+                | Some(IsobmffContent::TrackRun(trun)) => Some(trun),
+                | _ => None
+            })
+            .collect();
+        let count = runs.iter().map(|trun| u64::from(trun.sample_count)).sum();
+        let default = tfhd.default_sample_size.or(trex_default);
+        let size_of = move |index: usize| {
+            let mut local = index as u64;
+            for trun in &runs
+            {
+                if local < u64::from(trun.sample_count)
+                {
+                    return trun.size_of(local as usize, default);
+                }
+                local -= u64::from(trun.sample_count);
+            }
+            None
+        };
+        SampleSizes { count, size_of: Box::new(size_of) }
+    }
 }
 
 /// Checks the `senc`, `saiz` and `saio` children of `container` against each other and against `sizes`
 ///
 /// `base` is the offset that `saio` offsets are relative to, if it is known.
-fn check_aux_info(container: &IsobmffBox, path: &str, base: Option<u64>, sizes: Option<Vec<u64>>, report: &mut DissectReport)
+fn check_aux_info(container: &IsobmffBox, path: &str, base: Option<u64>, sizes: Option<SampleSizes>, report: &mut DissectReport)
 {
     let Some((senc_box, senc)) = find(container, |content| match content
     {
@@ -252,13 +280,18 @@ fn check_aux_info(container: &IsobmffBox, path: &str, base: Option<u64>, sizes: 
 
     if let Some(sizes) = sizes
     {
-        if sizes.len() != senc.samples.len()
+        if sizes.count != u64::from(senc.sample_count)
         {
-            let message = format!("senc lists {} samples, but the track has {}", senc.samples.len(), sizes.len());
+            let message = format!("senc lists {} samples, but the track has {}", senc.sample_count, sizes.count);
             report.push(DiagnosticKind::Malformed, &senc_path, senc_box.offset, message);
         }
         else if senc.uses_subsamples() == true &&
-            let Some((index, (sample, size))) = senc.samples.iter().zip(&sizes).enumerate().find(|(_, (sample, size))| sample.subsample_bytes() != **size)
+            let Some((index, sample, size)) = senc
+                .samples
+                .iter()
+                .enumerate()
+                .filter_map(|(index, sample)| (sizes.size_of)(index).map(|size| (index, sample, size)))
+                .find(|(_, sample, size)| sample.subsample_bytes() != *size)
         {
             let message = format!("subsamples of sample {} cover {} bytes, but the sample has {}", index + 1, sample.subsample_bytes(), size);
             report.push(DiagnosticKind::Malformed, &senc_path, senc_box.offset, message);
@@ -287,17 +320,26 @@ fn check_aux_info(container: &IsobmffBox, path: &str, base: Option<u64>, sizes: 
 /// Checks that `saiz` declares the size of every `senc` record
 fn check_sizes(saiz: &SampleAuxInfoSizesBox, senc: &SampleEncryptionBox, path: &str, offset: u64, report: &mut DissectReport)
 {
-    if saiz.sample_count as usize != senc.samples.len()
+    if saiz.sample_count != senc.sample_count
     {
-        let message = format!("saiz covers {} samples, but senc lists {}", saiz.sample_count, senc.samples.len());
+        let message = format!("saiz covers {} samples, but senc lists {}", saiz.sample_count, senc.sample_count);
         report.push(DiagnosticKind::Malformed, path, offset, message);
+        return;
     }
-    else if let Some((index, declared, actual)) = senc
-        .samples
-        .iter()
-        .enumerate()
-        .map(|(index, sample)| (index, saiz.size_of(index).map_or(0, u64::from), sample.record_len(senc.uses_subsamples())))
-        .find(|(_, declared, actual)| declared != actual)
+    // Records without fields are not materialized; each of them is 0 bytes long
+    let mismatch = if senc.samples.is_empty() == true
+    {
+        (0..saiz.sample_count as usize).find(|&index| saiz.size_of(index) != Some(0)).map(|index| (index, saiz.size_of(index).map_or(0, u64::from), 0))
+    }
+    else
+    {
+        senc.samples
+            .iter()
+            .enumerate()
+            .map(|(index, sample)| (index, saiz.size_of(index).map_or(0, u64::from), sample.record_len(senc.uses_subsamples())))
+            .find(|(_, declared, actual)| declared != actual)
+    };
+    if let Some((index, declared, actual)) = mismatch
     {
         let message = format!("saiz declares {} bytes for sample {}, but its senc record has {}", declared, index + 1, actual);
         report.push(DiagnosticKind::Malformed, path, offset, message);

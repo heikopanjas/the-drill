@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 family E (v3.11.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 families E (v3.11.0) and F (v3.12.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -836,7 +836,21 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   `senc`/`saiz` accumulate earlier fragments, so ffmpeg itself decrypts them
   wrongly). Not covered: `enct` and other protected entries without a
   visual/audio handler, `seig` sample groups that override the IV size, and
-  PIFF `uuid` boxes. Families F, G and H remain. Original step text follows.
+  PIFF `uuid` boxes. Family F done in 3.12.0: `pitm` v0/v1, `iinf` (a
+  container with a 16- or 32-bit entry count), `infe` v0–v3 (`mime` and
+  `uri ` items), `iloc` v0–v2 with validated field widths and construction
+  methods, `iref` v0/v1 (decoded with its reference boxes, whose ID width
+  follows the `iref` version), `iprp`/`ipco` containers, `ipma` with 7- or
+  15-bit property indexes, the properties `ispe`, `pixi`, `irot`, `imir` and
+  `auxC`, and `xml `/`bxml`. A new `item_check` pass resolves item IDs of
+  `pitm`, `iloc`, `iref` and `ipma` against `iinf`, property indexes against
+  `ipco`, and file and `idat` extents. Checked against Apple HEIC files from
+  `sips` (2x2 tile grid with `dimg` references and `idat`, alpha item with
+  `auxl`/`auxC`) and ffmpeg AVIF files. `idat` contents and grid
+  descriptors are not decoded. 3.12.0 also fixes a resource exhaustion from
+  step 12: `trun` (and `senc`) records without fields were allocated once per
+  declared sample, up to 2^32 times. Families G and H remain. Original step
+  text follows.
   **14 — Protected/item/advanced formats (coverage E–H).** Choose one family
   per work session, specify exact version support, and leave unrelated payloads
   explicitly opaque. Acceptance: family-specific fixtures and reference resolution

@@ -76,6 +76,7 @@ impl HandlerBox
             | b"subt" => "Subtitle Track",
             | b"clcp" => "Closed Caption Track",
             | b"tmcd" => "Timecode Track",
+            | b"pict" => "Picture Items or Image Sequence",
             | b"alis" => "Alias Data Reference",
             | b"url " => "URL Data Reference",
             | _ => "Unknown Handler"

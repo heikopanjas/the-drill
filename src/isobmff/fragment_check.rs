@@ -103,8 +103,8 @@ fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, track_
         let defaults_known = track_defaults.is_some() == true;
         let default_duration = tfhd.default_sample_duration.or(trex.map(|trex| trex.default_sample_duration));
         let default_size = tfhd.default_sample_size.or(trex.map(|trex| trex.default_sample_size));
-        let missing_duration = trun.samples.first().is_some_and(|sample| sample.duration.is_none());
-        let missing_size = trun.samples.first().is_some_and(|sample| sample.size.is_none());
+        let missing_duration = trun.sample_count > 0 && trun.has_durations() == false;
+        let missing_size = trun.sample_count > 0 && trun.has_sizes() == false;
 
         if defaults_known == true && missing_duration == true && default_duration.is_none() == true
         {
@@ -134,7 +134,7 @@ fn data_end(moof: &IsobmffBox, tfhd: &TrackFragmentHeaderBox, trun: &TrackRunBox
         | None if tfhd.flags & DEFAULT_BASE_IS_MOOF != 0 => moof.offset,
         | None => return None
     };
-    let total: u64 = trun.samples.iter().map(|sample| sample.size.or(default_size).map(u64::from)).sum::<Option<u64>>()?;
+    let total = trun.data_len(default_size)?;
     base.checked_add_signed(i64::from(trun.data_offset.unwrap_or(0)))?.checked_add(total)
 }
 
