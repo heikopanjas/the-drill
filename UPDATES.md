@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.5, ci quality gates and honest readme, 16:10 CET)
+
+- pinned the toolchain to nightly-2026-10-31 in rust-toolchain.toml; both workflows install it with `rustup toolchain install` instead of an unpinned nightly
+- build ci now also runs for main and pull requests to main, and runs `cargo test --locked --all-targets` on linux, windows and macos instead of linux only
+- the release workflow runs fmt, strict clippy and tests before building, tests on every release os, and rejects tags that do not equal the cargo.toml version
+- replaced readme and agents.md overclaims (complete compliance, streaming analysis, macroman support, frame flag handling, brand and box counts) with measured statements and a current limitations section
+- rationale: release builds were not gated on tests, ci depended on whatever nightly was current, and the documentation promised more than the code does
+- version bump: none, ci and documentation only
+
 ### 2026-11-06 (v3.0.5, library and error foundation, 15:30 CET)
 
 - migrated every fallible function from string and boxed errors to anyhow results with context; cli errors now name the file and show the cause chain

@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); step 03 done (v3.0.5); remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); step 03 done (v3.0.5); step 16a done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -699,7 +699,17 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   dissection and CLI flag semantics; measurements support performance changes.
   Depends on 03/04 for shared infrastructure. Apply the new conventions in every
   earlier step; this step closes remaining legacy gaps, not deferred compliance.
-- [ ] **16 — Documentation and release gates (F23/F26).** Replace overclaims with
+- [ ] **16 — Documentation and release gates (F23/F26).** Sub-step status:
+  [x] 16a (early CI gates and README claims): `rust-toolchain.toml` pins
+  `nightly-2026-10-31`; build CI covers `main`, `develop`, `feature/**` and pull
+  requests, runs fmt and strict Clippy once and `cargo test --locked
+  --all-targets` on Linux, Windows and macOS before building; the release
+  workflow adds a check job and per-OS tests before building and rejects tags
+  that differ from the Cargo.toml version. README/AGENTS overclaims (complete
+  compliance, streaming, MacRoman, frame flags) were replaced by measured
+  statements and a Current limitations section. [ ] 16b (tested capability
+  matrix, final docs). Original step text follows.
+  **16 — Documentation and release gates (F23/F26).** Replace overclaims with
   a tested capability matrix, document resource/error policies, select toolchain
   strategy, and gate release commits on format/lint/tests across supported OSes.
   Acceptance: published examples match CLI output; release/tag/version rules are

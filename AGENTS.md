@@ -140,11 +140,13 @@ See skill: `git-workflow`
 - **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing unified interface with `dissect_with_options()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
-- **ID3v2 Support**: Specification-compliant parsing for ID3v2.3 and ID3v2.4 with proper unsynchronization handling, frame flag interpretation, and UTF-16 text support
-- **ISOBMFF Support**: Hierarchical box parsing for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with recursive container support
+- **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent; 21 box types have typed decoders, the remaining named types are described but opaque
 - **File Format Detection**: Automatic detection based on file headers (ID3 tags, MPEG sync patterns, ISOBMFF ftyp boxes)
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
+- **Toolchain**: `rust-toolchain.toml` pins a dated nightly (`nightly-2026-10-31`) because `.rustfmt.toml` uses unstable options; both workflows install it with `rustup toolchain install`. Bump the pin deliberately and fix new lints in the same change
+- **Quality Gates**: Build CI runs `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` on Linux, Windows and macOS for pushes to `main`, `develop` and `feature/**` and for pull requests; the release workflow repeats these checks and requires the tag to equal `v` plus the `Cargo.toml` version
 
 ## Best Practices
 

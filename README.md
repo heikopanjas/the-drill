@@ -1,34 +1,26 @@
 # The Drill
 
-A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers (MP4, MOV, M4A, etc.). Built in Rust for cross-platform compatibility with a focus on detailed diagnostic output and specification compliance.
+A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers (MP4, MOV, M4A, etc.). Built in Rust for cross-platform compatibility with a focus on detailed diagnostic output. It is a structural inspector, not a conformance validator: see [Current limitations](#current-limitations) for what is decoded and checked today.
 
 ## Features
 
 ### ID3v2 Support
 
-- **Complete ID3v2.3 and ID3v2.4 dissection** with specification compliance
-- **Rich frame parsing** for all major frame types (TEXT, URL, COMM, APIC, UFID, etc.)
+- **ID3v2.3 and ID3v2.4 dissection** of the tag header, extended header and frames
+- **Typed frame decoding** for text, URL, COMM/USLT, APIC, UFID, TXXX and WXXX frames; other frames are shown as raw data
 - **Chapter frame support** (CHAP/CTOC) from ID3v2 Chapter Frame Addendum
 - **Embedded frame analysis** within chapter structures
 - **Diagnostic output** with hex byte inspection and frame validation
-- **Large tag handling** optimized for podcast files with chapter images (up to 100MB)
+- **Large tag handling** for podcasts with chapter images; declared tag sizes are checked against the file before reading
 
 ### ISOBMFF Support
 
-- **Complete ISO Base Media File Format parsing** for MP4, MOV, M4A, M4V, 3GP, and other containers
-- **Hierarchical box structure analysis** with recursive parsing (up to 20 depth levels)
-- **150+ box type descriptions** including:
-  - 80+ standard ISO/IEC 14496-12 boxes
-  - 50+ iTunes metadata boxes with MacRoman encoding support
-  - 15 video codec boxes (H.264, HEVC, VP8/9, AV1, Dolby Vision)
-  - 20 audio codec boxes (AAC, Opus, FLAC, ALAC, DTS, Dolby)
-  - Text/subtitle formats (3GPP, WebVTT, CEA-608/708)
-  - Protection/encryption boxes
-  - DASH/streaming boxes
-  - QuickTime-specific boxes
-- **ftyp brand detection** with validation of 25+ brand codes
+- **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
+- **Descriptions for 221 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
+- **Typed decoders for 21 box types**: ftyp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, url, urn, stsd, stts, stsc, stsz, stco, co64, elst, chap, mean, name and iTunes `data` values
+- **Format detection** when the file starts with an `ftyp` box whose major brand is one of 30 known brands
 - **Color-coded hierarchical display** (containers in cyan, special boxes in yellow)
-- **Efficient large file handling** (skips reading media data >1MB)
+- **Bounded memory use**: payloads above 1 MiB (such as `mdat`) are not read, and retained payload is limited to 256 MiB per file
 
 ### Advanced Features
 
@@ -38,7 +30,19 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Granular output control** with `--header`, `--data`, `--verbose`, `--dump`, and `--all` options
 - **Hexdump display** for low-level binary inspection
 - **Technical box filtering** to focus on metadata (hides mdat, free, sample tables by default)
-- **Comprehensive error reporting** with detailed validation
+- **Error reporting** that names the file, the failing box or frame with its offset, and the full cause chain
+
+### Current limitations
+
+A November 2026 code review recorded the known gaps and the plan to close them in
+[docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). The most important ones today:
+
+- A known box or frame that fails to decode is shown without its decoded fields, without a warning, and the exit status stays 0
+- A structural ISOBMFF error, such as an invalid box size, stops the whole box tree instead of only the affected parent
+- Detection requires `ftyp` as the first box with a listed brand: files starting with `free`, other brands such as `avif`, and fragmented segments are reported as Unknown; files shorter than 12 bytes, including a minimal 10-byte ID3v2 tag, fail detection with an error
+- `stts`, `stsc`, `stco`, `co64` and `elst` show only their entry counts; sample entries, fragments, encryption and item metadata are shown as opaque data
+- QuickTime-style `meta` boxes and the `dref`/`ipro` container prefixes are not handled correctly, and only the first iTunes `data` value is decoded
+- ID3v2 frame-level flags (unsynchronisation, compression, encryption, grouping, data length indicator) are not applied, and an unknown frame ID ends embedded frame parsing
 
 ## Installation
 
@@ -262,10 +266,10 @@ Hexdump:
 
 ### ID3v2 Tags
 
-- **ID3v2.3** - Complete frame parsing with big-endian integers
-- **ID3v2.4** - Full support with synchsafe integers and extended features
-- **Chapter Frames** - CHAP and CTOC from ID3v2 Chapter Frame Addendum
-- **All standard frames** - TEXT, URL, COMM, APIC, UFID, TXXX, WXXX, etc.
+- **ID3v2.3** - Frame dissection with big-endian frame sizes, extended header and tag-level unsynchronisation
+- **ID3v2.4** - Frame dissection with synchsafe frame sizes, extended header and tag-level unsynchronisation
+- **Chapter Frames** - CHAP and CTOC from ID3v2 Chapter Frame Addendum, with embedded sub-frames
+- **Standard frame IDs** are recognized; typed decoders exist for text, URL, COMM, USLT, APIC, UFID, TXXX, WXXX, CHAP and CTOC
 
 ### ISOBMFF Containers
 
@@ -274,9 +278,11 @@ Hexdump:
 - **M4V** - MPEG-4 Video files
 - **MOV** - QuickTime Movie files
 - **3GP** - 3GPP multimedia files
-- **Other ISO BMFF variants** - Any file following ISO/IEC 14496-12
+- **Other ISOBMFF variants** - Files whose first box is `ftyp` with a recognized major brand
 
-### Box Types Supported
+### Box Types Recognized
+
+Recognized boxes are named and walked; see [Current limitations](#current-limitations) for how much of their content is decoded.
 
 - **Container boxes** - moov, trak, mdia, minf, stbl, meta, ilst, and 10+ more
 - **Standard boxes** - 80+ boxes from ISO/IEC 14496-12 specification
@@ -292,8 +298,8 @@ Hexdump:
 
 - **Modular Design** - Pluggable dissector system with trait-based architecture
 - **Format Detection** - Automatic dissector selection based on file headers
-- **Memory Efficient** - Streaming analysis without loading entire files
-- **Error Resilient** - Graceful handling of corrupted or non-standard files
+- **Bounded Memory** - Media payloads above 1 MiB are skipped, and a per-file budget limits nesting depth, box count and retained bytes
+- **Robustness Tested** - Property-based tests and fuzzing check that malformed input never panics
 - **Hierarchical Module Structure** - Separate `id3v2/` and `isobmff/` module trees with frame/box type modules
 - **"One Struct Per File"** - Clean separation of concerns following Rust best practices
 
@@ -307,13 +313,15 @@ Hexdump:
 - **User-Defined Frames** (TXXX, WXXX) - Custom text and URL frames
 - **Unique ID Frames** (UFID) - File identification frames
 
-### Specifications Compliance
+### Specifications
 
-- **ID3v2.3** - Full compliance with original specification
-- **ID3v2.4** - Complete implementation including synchsafe integers
-- **ID3v2 Chapter Addendum** - CHAP and CTOC frame support
-- **ISO/IEC 14496-12** - ISO Base Media File Format specification
-- **iTunes Metadata** - Support for Apple's proprietary metadata boxes with MacRoman encoding
+Implemented against these specifications. Conformance is partial; see [Current limitations](#current-limitations).
+
+- **ID3v2.3** - Tag header, extended header, frame headers and tag-level unsynchronisation
+- **ID3v2.4** - Synchsafe sizes, extended header, frame headers and tag-level unsynchronisation
+- **ID3v2 Chapter Addendum** - CHAP and CTOC frames with embedded sub-frames
+- **ISO/IEC 14496-12** - Box structure and the decoded box types listed above
+- **iTunes Metadata** - `ilst` items with typed `data` values (first value only); the `©` prefix byte is displayed as `©`
 
 ## Development
 
@@ -338,6 +346,13 @@ cargo fmt
 # Lint with clippy
 cargo clippy --all-targets -- -D warnings
 ```
+
+### Toolchain
+
+The project builds with the nightly toolchain pinned in `rust-toolchain.toml`, because `.rustfmt.toml`
+uses unstable rustfmt options; rustup installs it automatically. CI runs formatting, strict Clippy and
+all tests on Linux, Windows and macOS for every push to `main`, `develop` and `feature/**` branches;
+release tags additionally must match the `Cargo.toml` version.
 
 ### Fuzzing
 
