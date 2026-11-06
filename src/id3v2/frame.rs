@@ -1,12 +1,45 @@
 use std::fmt;
 
-use crate::id3v2::{
-    frames::{
-        attached_picture::AttachedPictureFrame, chapter::ChapterFrame, comment::CommentFrame, table_of_contents::TableOfContentsFrame, text::TextFrame,
-        unique_file_id::UniqueFileIdFrame, url::UrlFrame, user_text::UserTextFrame, user_url::UserUrlFrame
+use crate::{
+    id3v2::{
+        frames::{
+            attached_picture::AttachedPictureFrame, chapter::ChapterFrame, comment::CommentFrame, table_of_contents::TableOfContentsFrame, text::TextFrame,
+            unique_file_id::UniqueFileIdFrame, url::UrlFrame, user_text::UserTextFrame, user_url::UserUrlFrame
+        },
+        tools::get_frame_description
     },
-    tools::get_frame_description
+    limits::Budget
 };
+
+/// Decoding state shared by a frame and the frames embedded in it
+///
+/// Top-level frames have depth 0; each CHAP/CTOC level increments it. The budget is shared by the whole tag so
+/// nested and sibling frames together stay within the dissection limits.
+#[derive(Debug)]
+pub struct FrameContext<'a>
+{
+    /// ID3v2 major version (3 or 4)
+    pub version_major: u8,
+    /// Embedding depth of the frame being decoded
+    pub depth:         usize,
+    /// Resource budget of the current tag
+    pub budget:        &'a mut Budget
+}
+
+impl<'a> FrameContext<'a>
+{
+    /// Creates the context for top-level frames of a tag
+    pub fn new(version_major: u8, budget: &'a mut Budget) -> Self
+    {
+        Self { version_major, depth: 0, budget }
+    }
+
+    /// Creates the context for frames embedded one level below this one
+    pub fn embedded(&mut self) -> FrameContext<'_>
+    {
+        FrameContext { version_major: self.version_major, depth: self.depth + 1, budget: self.budget }
+    }
+}
 
 /// Parsed content of an ID3v2 frame
 #[derive(Debug, Clone)]
@@ -59,19 +92,17 @@ impl fmt::Display for Id3v2FrameContent
 pub struct Id3v2Frame
 {
     /// Four-character frame identifier (e.g., "TIT2", "TPE1", "TALB")
-    pub id:              String,
+    pub id:      String,
     /// Size of the frame data (excluding header)
-    pub size:            u32,
+    pub size:    u32,
     /// Frame flags (meaning varies by ID3v2 version)
-    pub flags:           u16,
+    pub flags:   u16,
     /// Frame offset in the file (for top-level frames) or within parent frame (for embedded frames)
-    pub offset:          Option<usize>,
+    pub offset:  Option<usize>,
     /// Raw frame data content
-    pub data:            Vec<u8>,
+    pub data:    Vec<u8>,
     /// Parsed frame content (if successfully parsed)
-    pub content:         Option<Id3v2FrameContent>,
-    /// Embedded sub-frames (for CHAP and CTOC frames)
-    pub embedded_frames: Option<Vec<Id3v2Frame>>
+    pub content: Option<Id3v2FrameContent>
 }
 
 impl Id3v2Frame
@@ -79,12 +110,20 @@ impl Id3v2Frame
     /// Create a new ID3v2 frame with offset information
     pub fn new_with_offset(id: String, size: u32, flags: u16, offset: usize, data: Vec<u8>) -> Self
     {
-        Self { id, size, flags, offset: Some(offset), data, content: None, embedded_frames: None }
+        Self { id, size, flags, offset: Some(offset), data, content: None }
     }
 
     /// Parse frame content based on frame ID
-    pub fn parse_content(&mut self, version_major: u8) -> Result<(), String>
+    ///
+    /// CHAP and CTOC frames decode their embedded frames within the context's depth and resource limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a supported frame type is malformed or uses an encoding invalid for the version
+    pub fn parse_content(&mut self, context: &mut FrameContext) -> Result<(), String>
     {
+        let version_major = context.version_major;
+
         // Validate that this frame is valid for the given ID3v2 version
         if crate::id3v2::tools::is_valid_frame_for_version(&self.id, version_major) == false
         {
@@ -154,8 +193,8 @@ impl Id3v2Frame
             // Unique file identifier (no encoding)
             | "UFID" => Id3v2FrameContent::UniqueFileId(UniqueFileIdFrame::parse(&self.data)?),
             // Chapter frames (may contain sub-frames with their own validation)
-            | "CHAP" => Id3v2FrameContent::Chapter(ChapterFrame::parse(&self.data, version_major)?),
-            | "CTOC" => Id3v2FrameContent::TableOfContents(TableOfContentsFrame::parse(&self.data, version_major)?),
+            | "CHAP" => Id3v2FrameContent::Chapter(ChapterFrame::parse(&self.data, context)?),
+            | "CTOC" => Id3v2FrameContent::TableOfContents(TableOfContentsFrame::parse(&self.data, context)?),
             // Other frames remain as binary data
             | _ => Id3v2FrameContent::Binary
         };
@@ -233,12 +272,6 @@ impl fmt::Display for Id3v2Frame
             {
                 write!(f, " - URL: \"{}\"", url)?;
             }
-        }
-
-        if let Some(embedded) = &self.embedded_frames &&
-            !embedded.is_empty()
-        {
-            writeln!(f, "    {} embedded sub-frame(s)", embedded.len())?;
         }
 
         writeln!(f)?; // Add newline at the end of frame display

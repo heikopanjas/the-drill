@@ -5,7 +5,10 @@ use std::fmt;
 /// Structure: Element ID + Start time + End time + Start offset + End offset + Sub-frames
 /// Part of ID3v2 Chapter Frame Addendum specification
 use crate::id3v2::text_encoding::decode_iso88591_string;
-use crate::id3v2::{frame::Id3v2Frame, tools::get_frame_description};
+use crate::id3v2::{
+    frame::{FrameContext, Id3v2Frame},
+    tools::get_frame_description
+};
 
 /// Format a timestamp from milliseconds to "hh:mm:ss.ms" format
 pub fn format_timestamp(ms: u32) -> String
@@ -39,7 +42,7 @@ pub struct ChapterFrame
 impl ChapterFrame
 {
     /// Parse a CHAP frame from raw data
-    pub fn parse(data: &[u8], version_major: u8) -> Result<Self, String>
+    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self, String>
     {
         if data.is_empty()
         {
@@ -96,7 +99,7 @@ impl ChapterFrame
         // Parse embedded sub-frames (rest of the data)
         let sub_frames = if pos < data.len()
         {
-            crate::id3v2::tools::parse_embedded_frames(&data[pos..], version_major)
+            crate::id3v2::tools::parse_embedded_frames(&data[pos..], context)
         }
         else
         {

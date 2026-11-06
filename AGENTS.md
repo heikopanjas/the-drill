@@ -79,6 +79,7 @@ See skill: `git-workflow`
 - Library root: `src/lib.rs` (module declarations, public re-exports, `anyhow::Result`, `require!` macro)
 - Core modules:
   - `src/byte_reader.rs` - Bounds-checked big-endian cursor for decoding binary payloads
+  - `src/limits.rs` - Dissection resource limits and the per-dissection budget
   - `src/media_dissector.rs` - Common trait for all dissectors
   - `src/dissector_builder.rs` - Builder pattern for automatic dissector selection
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats

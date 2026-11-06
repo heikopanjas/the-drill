@@ -3,6 +3,16 @@ use std::{
     io::{Read, Seek, SeekFrom, Write}
 };
 
+use anyhow::anyhow;
+
+use crate::{
+    Result,
+    id3v2::frame::{FrameContext, Id3v2Frame}
+};
+
+/// Size of the fixed ID3v2 tag header
+const ID3V2_HEADER_SIZE: u64 = 10;
+
 /// ID3v2 header information: (major_version, minor_version, flags, size)
 pub type Id3v2Header = (u8, u8, u8, u32);
 
@@ -192,6 +202,24 @@ pub fn read_id3v2_header(file: &mut File) -> Result<Option<Id3v2Header>, Box<dyn
     Ok(Some((version_major, version_minor, flags, size)))
 }
 
+/// Verifies that a tag body of `tag_size` bytes after the 10-byte header fits in a file of `file_len` bytes
+///
+/// Called before the tag body is allocated, so a corrupt size cannot trigger a large allocation that the file can
+/// never fill.
+///
+/// # Errors
+///
+/// Returns an error if the tag body extends beyond the end of the file
+pub fn check_tag_fits(file_len: u64, tag_size: u32) -> Result<()>
+{
+    let available = file_len.saturating_sub(ID3V2_HEADER_SIZE);
+    if u64::from(tag_size) > available
+    {
+        return Err(anyhow!("Tag size {} bytes exceeds the {} bytes that follow the header", tag_size, available));
+    }
+    Ok(())
+}
+
 /// Decode a synchsafe integer (7 bits per byte) as used in ID3v2
 pub fn decode_synchsafe_int(bytes: &[u8]) -> u32
 {
@@ -275,9 +303,21 @@ pub fn is_valid_frame_for_version(frame_id: &str, version_major: u8) -> bool
 }
 
 /// Parse embedded frames from raw frame data
-/// Used by both CHAP and CTOC frames to parse their embedded sub-frames
-pub fn parse_embedded_frames(frame_data: &[u8], version_major: u8) -> Vec<crate::id3v2::frame::Id3v2Frame>
+///
+/// Used by both CHAP and CTOC frames to parse their embedded sub-frames. `parent` is the context of the frame that
+/// contains `frame_data`; the sub-frames are decoded one level deeper. Parsing stops, with a notice recorded in the
+/// budget, when the embedding depth, node or retained-byte limit is reached; the parent keeps its raw data.
+pub fn parse_embedded_frames(frame_data: &[u8], parent: &mut FrameContext) -> Vec<Id3v2Frame>
 {
+    let mut context = parent.embedded();
+    let max_depth = context.budget.limits().max_embedded_frame_depth;
+    if context.depth > max_depth
+    {
+        context.budget.notice(format!("Embedded frame depth limit of {} reached; deeper sub-frames are not decoded", max_depth));
+        return Vec::new();
+    }
+
+    let version_major = context.version_major;
     let mut embedded_frames = Vec::new();
     let mut pos = 0;
 
@@ -312,8 +352,8 @@ pub fn parse_embedded_frames(frame_data: &[u8], version_major: u8) -> Vec<crate:
 
         let frame_flags = u16::from_be_bytes([frame_data[pos + 8], frame_data[pos + 9]]);
 
-        // Ensure we have enough data for the complete frame
-        if pos + 10 + frame_size as usize > frame_data.len()
+        // Ensure we have enough data for the complete frame and the budget to retain it
+        if pos + 10 + frame_size as usize > frame_data.len() || context.budget.charge_node().is_err() || context.budget.charge_bytes(u64::from(frame_size)).is_err()
         {
             break;
         }
@@ -322,13 +362,10 @@ pub fn parse_embedded_frames(frame_data: &[u8], version_major: u8) -> Vec<crate:
         let data = frame_data[pos + 10..pos + 10 + frame_size as usize].to_vec();
 
         // Create the embedded frame with relative offset within the parent frame
-        let mut embedded_frame = crate::id3v2::frame::Id3v2Frame::new_with_offset(frame_id, frame_size, frame_flags, pos, data);
+        let mut embedded_frame = Id3v2Frame::new_with_offset(frame_id, frame_size, frame_flags, pos, data);
 
-        // Parse the embedded frame content for rich display
-        if let Err(_e) = embedded_frame.parse_content(version_major)
-        {
-            // If parsing fails, we still keep the frame with raw data
-        }
+        // Parse the embedded frame content for rich display; on failure the frame keeps its raw data
+        let _ = embedded_frame.parse_content(&mut context);
 
         embedded_frames.push(embedded_frame);
 
@@ -390,4 +427,134 @@ pub fn display_frame_header(output: &mut dyn Write, frame: &crate::id3v2::frame:
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::{
+        id3v2::frame::Id3v2FrameContent,
+        limits::{Budget, DissectLimits}
+    };
+
+    /// Builds an ID3v2.4 frame with a synchsafe size
+    fn v4_frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8>
+    {
+        let size = payload.len() as u32;
+        let mut frame = id.to_vec();
+        frame.extend([(size >> 21) as u8 & 0x7F, (size >> 14) as u8 & 0x7F, (size >> 7) as u8 & 0x7F, size as u8 & 0x7F]);
+        frame.extend([0, 0]);
+        frame.extend(payload);
+        frame
+    }
+
+    /// Builds a CHAP payload with the given embedded frames
+    fn chap_payload(sub_frames: &[u8]) -> Vec<u8>
+    {
+        let mut payload = b"c\0".to_vec();
+        payload.extend([0; 16]);
+        payload.extend(sub_frames);
+        payload
+    }
+
+    /// Builds a CTOC payload without child IDs and with the given embedded frames
+    fn ctoc_payload(sub_frames: &[u8]) -> Vec<u8>
+    {
+        let mut payload = b"t\0\x03\x00".to_vec();
+        payload.extend(sub_frames);
+        payload
+    }
+
+    /// Builds `levels` alternately nested CHAP and CTOC frames around one TIT2 frame
+    fn nested_frames(levels: usize) -> Vec<u8>
+    {
+        let mut frame = v4_frame(b"TIT2", b"\x03deep");
+        for level in 0..levels
+        {
+            frame = if level % 2 == 0
+            {
+                v4_frame(b"CHAP", &chap_payload(&frame))
+            }
+            else
+            {
+                v4_frame(b"CTOC", &ctoc_payload(&frame))
+            };
+        }
+        frame
+    }
+
+    /// Returns the sub-frames of a decoded CHAP or CTOC frame
+    fn sub_frames(frame: &Id3v2Frame) -> &[Id3v2Frame]
+    {
+        match &frame.content
+        {
+            | Some(Id3v2FrameContent::Chapter(chapter)) => &chapter.sub_frames,
+            | Some(Id3v2FrameContent::TableOfContents(toc)) => &toc.sub_frames,
+            | _ => &[]
+        }
+    }
+
+    /// Decodes `bytes` as embedded frames of a top-level frame and returns the frames and the budget notices
+    fn decode(bytes: &[u8], limits: DissectLimits) -> (Vec<Id3v2Frame>, Vec<String>)
+    {
+        let mut budget = Budget::new(limits);
+        let frames = parse_embedded_frames(bytes, &mut FrameContext::new(4, &mut budget));
+        (frames, budget.notices().to_vec())
+    }
+
+    /// Returns the number of nested frame levels below and including `frames`
+    fn depth(frames: &[Id3v2Frame]) -> usize
+    {
+        frames.iter().map(|frame| 1 + depth(sub_frames(frame))).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn test_nesting_within_limit_is_fully_decoded()
+    {
+        // Three container levels plus TIT2 put TIT2 at embedding depth 4, the default limit
+        let (frames, notices) = decode(&nested_frames(3), DissectLimits::default());
+        assert_eq!(depth(&frames), 4);
+        assert!(notices.is_empty());
+    }
+
+    #[test]
+    fn test_nesting_beyond_limit_stops_with_notice()
+    {
+        let (frames, notices) = decode(&nested_frames(50), DissectLimits::default());
+        assert_eq!(depth(&frames), DissectLimits::default().max_embedded_frame_depth);
+        assert_eq!(notices.len(), 1);
+    }
+
+    #[test]
+    fn test_wide_siblings_stop_at_node_limit()
+    {
+        let mut siblings = Vec::new();
+        for _ in 0..10
+        {
+            siblings.extend(v4_frame(b"TIT2", b"\x03x"));
+        }
+        let (frames, notices) = decode(&siblings, DissectLimits { max_nodes: 3, ..DissectLimits::default() });
+        assert_eq!(frames.len(), 3);
+        assert_eq!(notices.len(), 1);
+    }
+
+    #[test]
+    fn test_retained_bytes_stop_at_limit()
+    {
+        let mut siblings = v4_frame(b"TIT2", b"\x03abcde");
+        siblings.extend(v4_frame(b"TIT2", b"\x03fghij"));
+        let (frames, notices) = decode(&siblings, DissectLimits { max_retained_bytes: 10, ..DissectLimits::default() });
+        assert_eq!(frames.len(), 1);
+        assert_eq!(notices.len(), 1);
+    }
+
+    #[test]
+    fn test_check_tag_fits_rejects_sizes_beyond_file()
+    {
+        assert!(check_tag_fits(110, 100).is_ok());
+        assert!(check_tag_fits(110, 101).is_err());
+        assert!(check_tag_fits(20, 0x0FFF_FFFF).is_err());
+        assert!(check_tag_fits(5, 0).is_ok());
+    }
 }

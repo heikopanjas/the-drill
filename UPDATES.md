@@ -4,6 +4,17 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.4, dissection resource limits, 14:45 CET)
+
+- fixed f04: chap/ctoc embedded frames are decoded only to depth 4 and within shared node and retained-byte budgets; a 2,000-level nesting probe dropped from 434 mib to 2.3 mib peak memory
+- added src/limits.rs with dissectlimits defaults (box depth 32, embedded depth 4, 1,000,000 nodes, 256 mib retained payload) and a budget that prints each exhausted limit once as a warning
+- isobmff aborts beyond the node limit and skips reading leaf payloads beyond the byte limit, so large fragmented files still dissect
+- id3v2 tag sizes are checked against the file length before allocation; header-only output no longer reads the tag body
+- removed the never-populated embedded_frames field from id3v2 frames
+- raised the isobmff box depth limit from 20 to 32
+- rationale: hostile nesting and declared sizes must not control memory or stack use
+- version bump: 3.0.3 to 3.0.4 (PATCH - bug fix and robustness)
+
 ### 2026-11-06 (v3.0.3, id3v2.4 extended header offset, 14:20 CET)
 
 - fixed f18: the id3v2.4 extended header size already includes its own size field, so frames now start at that size instead of four bytes later

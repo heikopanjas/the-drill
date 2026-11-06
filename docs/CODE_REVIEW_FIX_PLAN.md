@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; steps 00, 01 (v3.0.1), 10a (v3.0.2) and 10b (v3.0.3) implemented, remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -587,7 +587,18 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   depend on a library refactor. Acceptance: every truncation and overflow fixture
   returns a controlled error; huge declared counts do bounded work; debug/release
   agree. Files: track_header.rs, sample_table.rs, dissector.rs.
-- [ ] **02 — Resource limits (F04/F14).** Bound embedded depth/nodes/bytes, validate
+- [x] **02 — Resource limits (F04/F14).** Done in 3.0.4: `src/limits.rs` adds
+  `DissectLimits` (box depth 32, embedded frame depth 4, 1,000,000 nodes,
+  256 MiB retained payload) and a per-dissection `Budget` that records each
+  exhausted limit once as a printed warning. ID3v2 CHAP/CTOC decoding passes a
+  `FrameContext` (version, depth, budget) and stops below the limits while the
+  parent keeps its raw bytes; the unused `embedded_frames` field is removed.
+  ISOBMFF aborts beyond the node limit and stops reading leaf payloads beyond
+  the byte limit. ID3v2 tag sizes are checked against the file length before
+  allocation, and header-only output no longer reads the tag body. A 56 KB
+  probe with 2,000 nested CHAP frames dropped from 434 MiB to 2.3 MiB peak
+  memory. Lazy payload ranges remain step 09. Original step text follows.
+  **02 — Resource limits (F04/F14).** Bound embedded depth/nodes/bytes, validate
   declared tag length before allocation, and make header-only paths avoid payload
   buffering. Acceptance: nested/large/truncated fixtures stay within documented
   budgets and report limit exhaustion. Files: ID3v2 tools/dissectors/frames and

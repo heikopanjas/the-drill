@@ -9,6 +9,7 @@ mod dissector_builder;
 mod hexdump;
 mod id3v2;
 mod isobmff;
+mod limits;
 mod media_dissector;
 mod unknown_dissector;
 

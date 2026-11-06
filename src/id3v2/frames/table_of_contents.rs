@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::id3v2::frame::Id3v2Frame;
+use crate::id3v2::frame::{FrameContext, Id3v2Frame};
 /// Table of Contents Frame (CTOC)
 ///
 /// Structure: Element ID + TOC flags + Entry count + Child element IDs + Sub-frames
@@ -25,7 +25,7 @@ pub struct TableOfContentsFrame
 impl TableOfContentsFrame
 {
     /// Parse a CTOC frame from raw data
-    pub fn parse(data: &[u8], version_major: u8) -> Result<Self, String>
+    pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self, String>
     {
         if data.is_empty()
         {
@@ -87,7 +87,7 @@ impl TableOfContentsFrame
         // Parse embedded sub-frames (rest of the data)
         let sub_frames = if pos < data.len()
         {
-            crate::id3v2::tools::parse_embedded_frames(&data[pos..], version_major)
+            crate::id3v2::tools::parse_embedded_frames(&data[pos..], context)
         }
         else
         {

@@ -11,12 +11,10 @@ use crate::{
     Result,
     cli::DissectOptions,
     isobmff::{r#box::IsobmffBox, content::*, itunes_metadata::ItunesMetadata},
+    limits::Budget,
     media_dissector::MediaDissector,
     require
 };
-
-/// Maximum nesting depth of container boxes
-const MAX_BOX_DEPTH: usize = 20;
 
 /// Wrapper for displaying box with verbose option
 pub struct VerboseBoxDisplay<'a>
@@ -210,15 +208,17 @@ impl IsobmffDissector
     /// Parse boxes from a seekable source between `start_offset` and `end_offset`
     ///
     /// Every header and box must lie completely inside the parent range; sizes are checked against the bytes
-    /// available in the parent before any offset arithmetic, so oversized or overflowing sizes cannot wrap.
+    /// available in the parent before any offset arithmetic, so oversized or overflowing sizes cannot wrap. Each box
+    /// is charged to `budget`; leaf payloads beyond its retained-byte limit are not read.
     ///
     /// # Errors
     ///
-    /// Returns an error on I/O failure, excessive nesting, truncated headers, or sizes that are smaller than the
-    /// header or extend beyond the parent
-    fn parse_boxes<R: Read + Seek>(file: &mut R, start_offset: u64, end_offset: u64, depth: usize) -> Result<Vec<IsobmffBox>>
+    /// Returns an error on I/O failure, nesting beyond the depth limit, more boxes than the node limit, truncated
+    /// headers, or sizes that are smaller than the header or extend beyond the parent
+    fn parse_boxes<R: Read + Seek>(file: &mut R, start_offset: u64, end_offset: u64, depth: usize, budget: &mut Budget) -> Result<Vec<IsobmffBox>>
     {
-        require!(depth <= MAX_BOX_DEPTH, Err(anyhow!("Maximum box nesting depth of {} exceeded at offset 0x{:08X}", MAX_BOX_DEPTH, start_offset)));
+        let max_depth = budget.limits().max_box_depth;
+        require!(depth <= max_depth, Err(anyhow!("Maximum box nesting depth of {} exceeded at offset 0x{:08X}", max_depth, start_offset)));
 
         let mut boxes = Vec::new();
         let mut current_offset = start_offset;
@@ -227,6 +227,7 @@ impl IsobmffDissector
         {
             let available = end_offset - current_offset;
             let (box_type, box_size, header_size) = Self::read_box_header(file, current_offset, available)?;
+            budget.charge_node().with_context(|| format!("Stopped at '{}' box at 0x{:08X}", box_type, current_offset))?;
 
             let mut isobmff_box = IsobmffBox::new(current_offset, box_type.clone(), box_size, header_size);
 
@@ -248,7 +249,7 @@ impl IsobmffDissector
                     content_start += 8; // Skip version/flags (4 bytes) + entry_count (4 bytes)
                 }
 
-                isobmff_box.children = Self::parse_boxes(file, content_start, content_end, depth + 1)?;
+                isobmff_box.children = Self::parse_boxes(file, content_start, content_end, depth + 1, budget)?;
 
                 // Parse iTunes metadata if this is a metadata box with a 'data' child
                 if Self::is_itunes_metadata_box(&box_type)
@@ -271,8 +272,8 @@ impl IsobmffDissector
                 // Read box data for leaf boxes (but limit very large boxes like mdat)
                 let data_size = isobmff_box.data_size();
 
-                // Only read data for smaller boxes (skip large media data)
-                if data_size > 0 && data_size <= 1024 * 1024
+                // Only read data for smaller boxes (skip large media data) while the retained-byte budget allows it
+                if data_size > 0 && data_size <= 1024 * 1024 && budget.charge_bytes(data_size).is_ok()
                 {
                     file.seek(SeekFrom::Start(current_offset + header_size))?;
 
@@ -377,7 +378,8 @@ impl MediaDissector for IsobmffDissector
         let file_size = file.metadata()?.len();
 
         // Parse all boxes
-        let boxes = Self::parse_boxes(file, 0, file_size, 0).context("Failed to parse ISOBMFF boxes")?;
+        let mut budget = Budget::default();
+        let boxes = Self::parse_boxes(file, 0, file_size, 0, &mut budget).context("Failed to parse ISOBMFF boxes")?;
 
         // Header information
         if options.show_header == true
@@ -404,6 +406,8 @@ impl MediaDissector for IsobmffDissector
                 print!("{}", VerboseBoxDisplay { box_ref: isobmff_box, verbose: options.show_verbose, show_dump: options.show_dump });
             }
         }
+
+        budget.print_notices();
 
         Ok(())
     }
@@ -443,6 +447,7 @@ mod tests
     use std::io::Cursor;
 
     use super::*;
+    use crate::limits::DissectLimits;
 
     /// Builds a box with an ordinary 32-bit size header
     fn isobmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8>
@@ -474,7 +479,13 @@ mod tests
     /// Runs the box walker over a whole in-memory file
     fn walk(bytes: &[u8]) -> Result<Vec<IsobmffBox>>
     {
-        IsobmffDissector::parse_boxes(&mut Cursor::new(bytes), 0, bytes.len() as u64, 0)
+        walk_with_limits(bytes, DissectLimits::default())
+    }
+
+    /// Runs the box walker over a whole in-memory file with custom limits
+    fn walk_with_limits(bytes: &[u8], limits: DissectLimits) -> Result<Vec<IsobmffBox>>
+    {
+        IsobmffDissector::parse_boxes(&mut Cursor::new(bytes), 0, bytes.len() as u64, 0, &mut Budget::new(limits))
     }
 
     /// Appends `suffix` to the standard `ftyp` box
@@ -572,7 +583,7 @@ mod tests
     fn test_walk_excessive_nesting_errors()
     {
         let mut bytes = isobmff_box(b"free", &[]);
-        for _ in 0..=MAX_BOX_DEPTH + 1
+        for _ in 0..=DissectLimits::default().max_box_depth + 1
         {
             bytes = isobmff_box(b"moov", &bytes);
         }
@@ -596,5 +607,29 @@ mod tests
         payload.extend(raw_header(0, b"avc1", None));
         let boxes = walk(&after_ftyp(&isobmff_box(b"stsd", &payload))).unwrap();
         assert!(boxes[1].content.is_none());
+    }
+
+    #[test]
+    fn test_walk_node_limit_errors()
+    {
+        let mut bytes = Vec::new();
+        for _ in 0..5
+        {
+            bytes.extend(isobmff_box(b"free", &[]));
+        }
+        assert_eq!(walk_with_limits(&bytes, DissectLimits { max_nodes: 5, ..DissectLimits::default() }).unwrap().len(), 5);
+        assert!(walk_with_limits(&bytes, DissectLimits { max_nodes: 4, ..DissectLimits::default() }).is_err());
+    }
+
+    #[test]
+    fn test_walk_byte_limit_skips_later_payloads()
+    {
+        let mut bytes = isobmff_box(b"free", &[1; 6]);
+        bytes.extend(isobmff_box(b"free", &[2; 6]));
+        let boxes = walk_with_limits(&bytes, DissectLimits { max_retained_bytes: 10, ..DissectLimits::default() }).unwrap();
+
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[0].data, [1; 6]);
+        assert!(boxes[1].data.is_empty());
     }
 }

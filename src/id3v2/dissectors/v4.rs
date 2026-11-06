@@ -7,7 +7,11 @@ use crate::{
     Result,
     byte_reader::ByteReader,
     cli::DissectOptions,
-    id3v2::{frame::Id3v2Frame, tools::*},
+    id3v2::{
+        frame::{FrameContext, Id3v2Frame},
+        tools::*
+    },
+    limits::Budget,
     media_dissector::MediaDissector
 };
 
@@ -15,7 +19,7 @@ use crate::{
 pub struct Id3v24Dissector;
 
 /// Parse an ID3v2.4 frame from raw buffer data
-pub fn parse_id3v2_4_frame(buffer: &[u8], pos: usize) -> Option<Id3v2Frame>
+pub fn parse_id3v2_4_frame(buffer: &[u8], pos: usize, budget: &mut Budget) -> Option<Id3v2Frame>
 {
     if pos + 10 > buffer.len()
     {
@@ -50,7 +54,7 @@ pub fn parse_id3v2_4_frame(buffer: &[u8], pos: usize) -> Option<Id3v2Frame>
     let mut frame = Id3v2Frame::new_with_offset(frame_id, frame_size, frame_flags, pos, data);
 
     // Parse the frame content using the new typed system (ID3v2.4)
-    let _ = frame.parse_content(4); // Ignore parsing errors, keep raw data
+    let _ = frame.parse_content(&mut FrameContext::new(4, budget)); // Ignore parsing errors, keep raw data
 
     Some(frame)
 }
@@ -190,22 +194,12 @@ pub fn dissect_id3v2_4_file_with_options(file: &mut File, options: &DissectOptio
 
 pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, options: &DissectOptions) -> Result<(), Box<dyn std::error::Error>>
 {
+    // Validate the declared size before allocating, so a corrupt size cannot request memory the file cannot fill
+    check_tag_fits(file.metadata()?.len(), tag_size)?;
+
+    // Header-only output does not need the tag body
     if options.show_data == false
     {
-        // If not showing data, skip the tag data entirely
-        let mut buffer = vec![0u8; tag_size as usize];
-        match file.read_exact(&mut buffer)
-        {
-            | Ok(_) =>
-            {
-                // Successfully skipped tag data
-            }
-            | Err(e) =>
-            {
-                println!("{}", format!("ERROR: Failed to skip tag data: {}", e).bright_red());
-                return Err(Box::new(e));
-            }
-        }
         return Ok(());
     }
 
@@ -261,6 +255,7 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
     }
 
     let mut pos = frame_start;
+    let mut budget = Budget::default();
 
     while pos + 10 <= buffer.len()
     {
@@ -333,7 +328,7 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
         crate::id3v2::tools::display_frame_header(&mut std::io::stdout(), &temp_frame, "    ")?;
 
         // Parse the frame using the new typed system
-        match parse_id3v2_4_frame(&buffer, pos)
+        match parse_id3v2_4_frame(&buffer, pos, &mut budget)
         {
             | Some(frame) =>
             {
@@ -497,6 +492,8 @@ pub fn dissect_id3v2_4_with_options(file: &mut File, tag_size: u32, flags: u8, o
         pos += 10 + frame_size as usize;
     }
 
+    budget.print_notices();
+
     Ok(())
 }
 
@@ -543,7 +540,7 @@ mod tests
         buffer.extend([0x00, 0x00, 0x00, 0x06, 0x00, 0x00]);
         buffer.extend(b"\x03hello");
 
-        let frame = parse_id3v2_4_frame(&buffer, extended_header_end(&buffer).unwrap()).unwrap();
+        let frame = parse_id3v2_4_frame(&buffer, extended_header_end(&buffer).unwrap(), &mut Budget::default()).unwrap();
         assert_eq!(frame.id, "TIT2");
         assert_eq!(frame.get_text(), Some("hello"));
     }
