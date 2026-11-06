@@ -90,6 +90,7 @@ See skill: `git-workflow`
   - `src/mpeg_audio_dissector.rs` - Recognizes MPEG audio without an ID3v2 tag (frames are not dissected)
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
   - `src/cli.rs` - CLI argument structures and commands
+  - `src/indented.rs` - `Indented`: displays multi-line content with every non-empty line indented; use it instead of per-line loops
   - `src/hexdump.rs` - `HexDump` display of raw bytes with file offsets
   - `src/printable.rs` - `Printable` display of file-provided text with control and bidirectional characters escaped
 
@@ -181,7 +182,7 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/keys.rs` - KeysBox (keys) and the `MetadataItemKey` that indexed `ilst` items resolve to
 
 - Use Cargo for dependency management and builds
-- Follow "one struct/trait per file" organization principle
+- Follow the "one struct/trait per file" organization principle; a box family with its record and helper types (for example `track_fragment.rs` with mfhd, tfhd, tfdt and trun) counts as one component
 - Organized into hierarchical module structure with clear separation between ID3v2 and ISOBMFF code
 
 ### Dependencies

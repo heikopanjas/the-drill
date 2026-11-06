@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.14.1, conventions cleanup, 18:03 CET)
+
+- applied the remaining conventions to older code: explicit boolean comparisons, require! for function-entry guards in the id3v2 frame decoders, # Errors sections on every public function returning Result, doc comments moved from use lines to their types, and an explicit import list instead of content::*
+- extracted `Indented` (src/indented.rs) and `EmbeddedFrameHeading`, which replace four indented-content loops and two embedded frame headings
+- decision: a box family with its record and helper types counts as one component for the one-struct-per-file rule (agreed for step 15)
+- measured an hour-long mp4 with 90000 samples and its 360-fragment form: a full verbose dissection takes about 0.01 s and 4 to 11 mb, so no performance change was made
+- rationale: step 15 of the review fix plan; golden output of every fixture is unchanged
+- version bump: 3.14.0 to 3.14.1 (PATCH - internal cleanup without behaviour change)
+
 ### 2026-11-06 (v3.14.0, track references and quicktime structures, 17:55 CET)
 
 - every child of tref is decoded as a track reference type box instead of only chap, and the referenced track ids must exist in the movie; leaf decoders now also receive their own box type

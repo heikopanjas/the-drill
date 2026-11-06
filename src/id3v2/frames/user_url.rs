@@ -1,16 +1,17 @@
 use std::fmt;
 
-/// User-Defined URL Link Frame (WXXX)
-///
-/// Structure: Text encoding + Description + URL
 use anyhow::anyhow;
 
 use crate::{
     Result,
     id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_text_terminator},
-    printable::Printable
+    printable::Printable,
+    require
 };
 
+/// User-Defined URL Link Frame (WXXX)
+///
+/// Structure: Text encoding + Description + URL
 #[derive(Debug, Clone)]
 pub struct UserUrlFrame
 {
@@ -22,12 +23,14 @@ pub struct UserUrlFrame
 impl UserUrlFrame
 {
     /// Parse a WXXX frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty or has no data after the encoding byte, the encoding is unknown, or the
+    /// description cannot be decoded
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("User URL frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("User URL frame data is empty")));
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2

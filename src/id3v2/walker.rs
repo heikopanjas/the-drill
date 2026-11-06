@@ -442,7 +442,7 @@ pub fn walk_frame_list(buffer: &[u8], start: usize, scope: &FrameListScope, sess
     }
 
     // Fewer bytes than a frame header remain: they can only be padding
-    if list.padding_offset.is_none() && pos < buffer.len() && pos + FRAME_HEADER_SIZE > buffer.len()
+    if list.padding_offset.is_none() == true && pos < buffer.len() && pos + FRAME_HEADER_SIZE > buffer.len()
     {
         check_zero_padding(&buffer[pos..], scope, pos, session);
         list.padding_offset = Some(pos);

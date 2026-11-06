@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) and step 15 (v3.14.1) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -872,7 +872,20 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   per work session, specify exact version support, and leave unrelated payloads
   explicitly opaque. Acceptance: family-specific fixtures and reference resolution
   with bounded arrays. Depends on 09/12/13 as relevant.
-- [ ] **15 — Conventions and performance cleanup (F24/F25).** Complete any
+- [x] **15 — Conventions and performance cleanup (F24/F25).** Done in 3.14.1:
+  the last bare boolean conditions got explicit comparisons, function-entry
+  guards in the ID3v2 frame decoders use `require!`, every public function
+  returning `Result` documents `# Errors`, doc comments that sat on `use`
+  lines now document their types (or the module), the last glob import is
+  explicit, and rustdoc builds without warnings. Indented content display
+  (`Indented`) and the embedded ID3v2 frame heading (`EmbeddedFrameHeading`)
+  replace four and two copies. A box family with its record types counts as
+  one component per file, as decided for this step. Measured with
+  `/usr/bin/time -l` on an hour-long MP4 (90,000 samples, 8.9 MB) and its
+  fragmented form (360 fragments): a full verbose dissection takes about
+  0.01 s and 4-11 MB of memory, so no performance change was made. Golden
+  output of all fixtures is unchanged. Original step text follows.
+  **15 — Conventions and performance cleanup (F24/F25).** Complete any
   remaining anyhow/require! adoption, rustdoc, imports, explicit booleans and
   component-file cleanup. Apply require! only at function entry; replace dispatch
   continue guards with if/else or let-chains, retaining legitimate log-and-skip

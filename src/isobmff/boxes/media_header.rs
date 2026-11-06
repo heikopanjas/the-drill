@@ -84,7 +84,7 @@ mod tests
         payload.extend(wide(2));
         payload.extend(timescale.to_be_bytes());
         payload.extend(
-            if duration_all_ones
+            if duration_all_ones == true
             {
                 vec![
                     0xFF;

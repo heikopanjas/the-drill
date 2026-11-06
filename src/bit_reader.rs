@@ -2,7 +2,7 @@
 
 use anyhow::anyhow;
 
-use crate::Result;
+use crate::{Result, require};
 
 /// Cursor that reads unsigned fields of up to 64 bits, most significant bit first
 ///
@@ -35,10 +35,7 @@ impl<'a> BitReader<'a>
     /// Returns an error if `count` exceeds 64 or fewer than `count` bits remain
     pub fn bits(&mut self, count: usize) -> Result<u64>
     {
-        if count > 64
-        {
-            return Err(anyhow!("cannot read {} bits into a 64-bit value", count));
-        }
+        require!(count <= 64, Err(anyhow!("cannot read {} bits into a 64-bit value", count)));
         if count > self.remaining_bits()
         {
             return Err(anyhow!("{}-bit field needs more bits than the {} that remain", count, self.remaining_bits()));

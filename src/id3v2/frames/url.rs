@@ -1,12 +1,11 @@
 use std::fmt;
 
+use crate::{Result, id3v2::text_encoding::decode_iso88591_string, printable::Printable};
+
 /// URL Link Frame (W*** frames except WXXX)
 ///
 /// Structure: URL (text string)
 /// Examples: WCOM, WCOP, WOAF, WOAR, WOAS, WORS, WPAY, WPUB
-use crate::Result;
-use crate::{id3v2::text_encoding::decode_iso88591_string, printable::Printable};
-
 #[derive(Debug, Clone)]
 pub struct UrlFrame
 {
@@ -16,6 +15,10 @@ pub struct UrlFrame
 impl UrlFrame
 {
     /// Parse a URL frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Never fails; every byte is a valid ISO-8859-1 character
     pub fn parse(data: &[u8]) -> Result<Self>
     {
         // URL frames are always encoded in ISO-8859-1

@@ -13,10 +13,24 @@ use crate::{
     diagnostic::{DiagnosticKind, DissectReport, DissectSession, child_path},
     dissection::DissectedFormat,
     hexdump::HexDump,
+    indented::Indented,
     isobmff::{
         r#box::IsobmffBox,
         container::{ContainerKind, MAX_PREFIX_LEN},
-        content::*,
+        content::{
+            Ac3SpecificBox, AlacSpecificBox, ApertureDimensionsBox, AuxiliaryTypeBox, Av1ConfigurationBox, AvcConfigurationBox, BaseMediaInfoBox, BitRateBox,
+            ChannelLayoutBox, ChunkOffsetBox, CleanApertureBox, ColourInformationBox, CompositionOffsetBox, ContentLightLevelBox, CopyrightBox,
+            DegradationPriorityBox, Eac3SpecificBox, EditListBox, ElementaryStreamDescriptorBox, EndiannessBox, EventMessageBox, FileTypeBox, FlacSpecificBox,
+            HandlerBox, HevcConfigurationBox, ImageSpatialExtentsBox, ImageTransformBox, IsobmffContent, ItemInfoEntryBox, ItemLocationBox,
+            ItemPropertyAssociationBox, ItemReferenceBox, ItunesValue, KeysBox, MasteringDisplayBox, MediaHeaderBox, MetadataItemKey, MetadataMeanBox,
+            MetadataNameBox, MovieExtendsHeaderBox, MovieFragmentHeaderBox, MovieFragmentRandomAccessOffsetBox, MovieHeaderBox, NullMediaHeaderBox, OpusSpecificBox,
+            OriginalFormatBox, PaddingBitsBox, PixelAspectRatioBox, PixelInformationBox, PrimaryItemBox, ProducerReferenceTimeBox, ProtectionSystemHeaderBox,
+            QuickTimeTextBox, SampleAuxInfoOffsetsBox, SampleAuxInfoSizesBox, SampleDependencyBox, SampleEncryptionBox, SampleEntry, SampleGroupDescriptionBox,
+            SampleSizeBox, SampleToChunkBox, SampleToGroupBox, SchemeTypeBox, SegmentIndexBox, ShadowSyncSampleBox, SoundMediaHeaderBox, SubsampleInfoBox,
+            SubsegmentIndexBox, SyncSampleBox, TimeToSampleBox, TimecodeMediaInfoBox, TrackEncryptionBox, TrackExtendsBox, TrackFragmentDecodeTimeBox,
+            TrackFragmentHeaderBox, TrackFragmentRandomAccessBox, TrackHeaderBox, TrackReferenceTypeBox, TrackRunBox, UrlEntryBox, UrnEntryBox, VideoMediaHeaderBox,
+            VpConfigurationBox, XmlBox
+        },
         fields::format_uuid,
         fourcc::FourCc,
         fragment_check::check_fragments,
@@ -63,7 +77,7 @@ impl IsobmffBox
     fn fmt_with_indent_and_options(&self, f: &mut fmt::Formatter<'_>, indent: usize, verbose: bool, show_dump: bool) -> fmt::Result
     {
         // Skip certain technical boxes unless verbose mode is enabled
-        if verbose == false && VERBOSE_ONLY.contains(self.box_type.as_bytes())
+        if verbose == false && VERBOSE_ONLY.contains(self.box_type.as_bytes()) == true
         {
             return Ok(());
         }
@@ -109,11 +123,7 @@ impl IsobmffBox
         // Display parsed content for standard ISOBMFF boxes
         if let Some(ref content) = self.content
         {
-            let content_str = format!("{}", content);
-            for line in content_str.lines()
-            {
-                writeln!(f, "{}    {}", indent_str, line)?;
-            }
+            write!(f, "{}", Indented { content, indent: &format!("{}    ", indent_str) })?;
         }
 
         // Show the retained bytes as a hexdump, noting when a leaf payload was only partly kept
@@ -252,7 +262,7 @@ impl Walker<'_>
             }
 
             // The media handler decides the layout of the sample entries in the sibling `minf`
-            if scope.parent_type.is_some_and(|parent| parent == b"mdia") &&
+            if scope.parent_type.is_some_and(|parent| parent == b"mdia") == true &&
                 let Some(IsobmffContent::Handler(handler)) = &isobmff_box.content
             {
                 track.handler = Some(handler.handler_type);
@@ -356,7 +366,7 @@ impl Walker<'_>
             | None => None
         };
 
-        let is_image = matches!(&isobmff_box.content, Some(IsobmffContent::ItunesValue(value)) if value.is_image());
+        let is_image = matches!(&isobmff_box.content, Some(IsobmffContent::ItunesValue(value)) if value.is_image() == true);
         let keep = size.min(
             if is_image == true
             {
@@ -483,13 +493,13 @@ impl IsobmffDissector
             return Some(|data, _, _, problems| SampleEntry::parse_other(data, problems).map(IsobmffContent::SampleEntry));
         }
         // Every child of tref is a track reference whose type names the kind of reference
-        if scope.parent_type.is_some_and(|parent| parent == b"tref")
+        if scope.parent_type.is_some_and(|parent| parent == b"tref") == true
         {
             return Some(|data, box_type, _, problems| TrackReferenceTypeBox::parse(*box_type, data, problems).map(IsobmffContent::TrackReference));
         }
         let in_user_data = scope.parent_type.is_some_and(|parent| parent == b"udta");
         let in_item = scope.parent_kind == Some(ContainerKind::MetadataItem);
-        let in_freeform_item = in_item == true && scope.parent_type.is_some_and(|parent| parent == b"----");
+        let in_freeform_item = in_item == true && scope.parent_type.is_some_and(|parent| parent == b"----") == true;
         // The ALAC configuration shares the type code of its sample entry, and QuickTime nests it in a 'wave' box
         let in_audio_entry = matches!(scope.parent_kind, Some(ContainerKind::AudioSampleEntry { .. })) || scope.parent_type.is_some_and(|parent| parent == b"wave");
         let decoder: LeafDecoder = match box_type.as_bytes()
@@ -754,7 +764,7 @@ mod tests
 
     use super::*;
     use crate::{
-        isobmff::itunes_metadata::ItunesContent,
+        isobmff::{content::MetaBox, itunes_metadata::ItunesContent},
         limits::{Budget, DissectLimits},
         test_fixtures::{ftyp, full_box_payload, isobmff_box, raw_box_header, sample_isobmff_file, visual_sample_entry}
     };

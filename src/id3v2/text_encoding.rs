@@ -1,7 +1,8 @@
-/// ID3v2 text encoding support and utilities
-///
-/// This module provides the `TextEncoding` enum and helper functions for decoding
-/// text in various encodings used by ID3v2 frames.
+//! ID3v2 text encoding support and utilities
+//!
+//! This module provides the `TextEncoding` enum and helper functions for decoding
+//! text in various encodings used by ID3v2 frames.
+
 use std::fmt;
 
 use anyhow::anyhow;
@@ -25,6 +26,10 @@ pub enum TextEncoding
 impl TextEncoding
 {
     /// Create TextEncoding from byte value
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for encoding bytes other than 0 to 3
     pub fn from_byte(byte: u8) -> Result<Self>
     {
         match byte
@@ -66,6 +71,10 @@ impl fmt::Display for TextEncoding
 // Helper functions for text decoding
 
 /// Decode text with specified encoding, handling multiple null-separated strings
+///
+/// # Errors
+///
+/// Returns an error if a string cannot be decoded in `encoding`
 pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<(String, Vec<String>)>
 {
     let mut strings = Vec::new();
@@ -88,6 +97,11 @@ pub fn decode_text_with_encoding(data: &[u8], encoding: TextEncoding) -> Result<
 }
 
 /// Decode single text string with specified encoding
+///
+/// # Errors
+///
+/// Returns an error if UTF-16 data has an odd length or invalid surrogates; ISO-8859-1 and UTF-8 never fail, invalid UTF-8
+/// is replaced
 pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> Result<String>
 {
     match encoding
@@ -99,6 +113,10 @@ pub fn decode_text_with_encoding_simple(data: &[u8], encoding: TextEncoding) -> 
 }
 
 /// Split text data into two parts at first null terminator
+///
+/// # Errors
+///
+/// Returns an error if either part cannot be decoded in `encoding`
 pub fn split_terminated_text(data: &[u8], encoding: TextEncoding) -> Result<(String, String)>
 {
     let (first_bytes, second_bytes) = find_text_terminator(data, encoding);
@@ -147,9 +165,13 @@ pub fn decode_iso88591_string(data: &[u8]) -> String
 }
 
 /// Decode UTF-16 string
+///
+/// # Errors
+///
+/// Returns an error if `encoding` is not a UTF-16 encoding, the data has an odd length, or it has invalid surrogates
 pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String>
 {
-    if data.is_empty()
+    if data.is_empty() == true
     {
         return Ok(String::new());
     }
@@ -191,7 +213,7 @@ pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String
     let mut utf16_chars = Vec::new();
     for i in (0..utf16_data.len()).step_by(2)
     {
-        let code_unit = if is_little_endian
+        let code_unit = if is_little_endian == true
         {
             u16::from_le_bytes([utf16_data[i], utf16_data[i + 1]])
         }

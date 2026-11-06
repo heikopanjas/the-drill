@@ -12,6 +12,7 @@ mod dissection;
 mod dissector_builder;
 mod hexdump;
 mod id3v2;
+mod indented;
 mod isobmff;
 mod limits;
 mod media_dissector;

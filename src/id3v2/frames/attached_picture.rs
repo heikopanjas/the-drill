@@ -1,16 +1,17 @@
 use std::fmt;
 
-/// Attached Picture Frame (APIC)
-///
-/// Structure: Text encoding + MIME type + Picture type + Description + Picture data
 use anyhow::anyhow;
 
 use crate::{
     Result,
     id3v2::text_encoding::{TextEncoding, decode_iso88591_string, decode_text_with_encoding_simple, find_terminator_offset, get_terminator_length},
-    printable::Printable
+    printable::Printable,
+    require
 };
 
+/// Attached Picture Frame (APIC)
+///
+/// Structure: Text encoding + MIME type + Picture type + Description + Picture data
 #[derive(Debug, Clone)]
 pub struct AttachedPictureFrame
 {
@@ -24,12 +25,14 @@ pub struct AttachedPictureFrame
 impl AttachedPictureFrame
 {
     /// Parse an APIC frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is too short, the encoding is unknown, the MIME type or description is unterminated, or
+    /// the picture type is missing
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.len() < 2
-        {
-            return Err(anyhow!("Picture frame data too short"));
-        }
+        require!(data.len() >= 2, Err(anyhow!("Picture frame data too short")));
 
         let encoding = TextEncoding::from_byte(data[0])?;
 

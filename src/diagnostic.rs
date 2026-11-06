@@ -116,7 +116,7 @@ impl DissectReport
         self.diagnostics.push(Diagnostic { kind, path: path.to_string(), offset, message: format!("{:#}", message) });
     }
 
-    /// Records a decoding error: `Unsupported` if it carries the [`Unsupported`] marker, otherwise `Malformed`
+    /// Records a decoding error: `Unsupported` if it carries the `Unsupported` marker, otherwise `Malformed`
     pub fn push_error(&mut self, path: &str, offset: u64, error: anyhow::Error)
     {
         let kind = if error.is::<Unsupported>() == true

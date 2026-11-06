@@ -12,7 +12,8 @@ use crate::{
             unique_file_id::UniqueFileIdFrame, url::UrlFrame, user_text::UserTextFrame, user_url::UserUrlFrame
         },
         tools::get_frame_description
-    }
+    },
+    indented::Indented
 };
 
 /// Position of a frame header
@@ -170,7 +171,7 @@ impl Id3v2Frame
         let content = match self.id.as_str()
         {
             // Text information frames
-            | id if id.starts_with('T') && id != "TXXX" =>
+            | id if id.starts_with('T') == true && id != "TXXX" =>
             {
                 let text_frame = TextFrame::parse(&self.data)?;
                 // Validate text encoding for this ID3v2 version
@@ -181,7 +182,7 @@ impl Id3v2Frame
                 Id3v2FrameContent::Text(text_frame)
             }
             // URL link frames (no encoding to validate)
-            | id if id.starts_with('W') && id != "WXXX" => Id3v2FrameContent::Url(UrlFrame::parse(&self.data)?),
+            | id if id.starts_with('W') == true && id != "WXXX" => Id3v2FrameContent::Url(UrlFrame::parse(&self.data)?),
             // User-defined frames
             | "TXXX" =>
             {
@@ -283,19 +284,7 @@ impl fmt::Display for Id3v2Frame
         if let Some(content) = &self.content
         {
             writeln!(f)?;
-            // Add 4-space indentation to each line of the frame content
-            let content_str = format!("{}", content);
-            for line in content_str.lines()
-            {
-                if line.is_empty() == false
-                {
-                    writeln!(f, "    {}", line)?;
-                }
-                else
-                {
-                    writeln!(f)?;
-                }
-            }
+            write!(f, "{}", Indented { content, indent: "    " })?;
         }
 
         writeln!(f)?; // Add newline at the end of frame display

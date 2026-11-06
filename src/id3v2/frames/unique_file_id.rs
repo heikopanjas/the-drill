@@ -1,12 +1,12 @@
 use std::fmt;
 
+use anyhow::anyhow;
+
+use crate::{Result, id3v2::text_encoding::decode_iso88591_string, printable::Printable, require};
+
 /// Unique File Identifier Frame (UFID)
 ///
 /// Structure: Owner identifier + Identifier
-use anyhow::anyhow;
-
-use crate::{Result, id3v2::text_encoding::decode_iso88591_string, printable::Printable};
-
 #[derive(Debug, Clone)]
 pub struct UniqueFileIdFrame
 {
@@ -17,12 +17,13 @@ pub struct UniqueFileIdFrame
 impl UniqueFileIdFrame
 {
     /// Parse a UFID frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty or the owner identifier is unterminated
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("UFID frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("UFID frame data is empty")));
 
         // Find null terminator for owner identifier
         let mut pos = 0;

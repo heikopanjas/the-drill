@@ -2,17 +2,20 @@ use std::fmt;
 
 use anyhow::anyhow;
 
+use crate::{
+    Result,
+    id3v2::{
+        frame::{FrameContext, Id3v2Frame},
+        text_encoding::decode_iso88591_string
+    },
+    printable::Printable,
+    require
+};
+
 /// Table of Contents Frame (CTOC)
 ///
 /// Structure: Element ID + TOC flags + Entry count + Child element IDs + Sub-frames
 /// Part of ID3v2 Chapter Frame Addendum specification
-use crate::id3v2::text_encoding::decode_iso88591_string;
-use crate::{
-    Result,
-    id3v2::frame::{FrameContext, Id3v2Frame},
-    printable::Printable
-};
-
 #[derive(Debug, Clone)]
 pub struct TableOfContentsFrame
 {
@@ -31,12 +34,13 @@ pub struct TableOfContentsFrame
 impl TableOfContentsFrame
 {
     /// Parse a CTOC frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty, the element ID is unterminated, or the child element IDs are truncated
     pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("Table of contents frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("Table of contents frame data is empty")));
 
         let mut pos = 0;
 

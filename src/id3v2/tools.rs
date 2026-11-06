@@ -160,7 +160,7 @@ pub fn read_id3v2_header(file: &mut dyn ReadSeek) -> Result<Option<[u8; TAG_HEAD
 
     match file.read_exact(&mut header)
     {
-        | Ok(()) if header.starts_with(b"ID3") => Ok(Some(header)),
+        | Ok(()) if header.starts_with(b"ID3") == true => Ok(Some(header)),
         | Ok(()) => Ok(None),
         | Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
         | Err(error) => Err(error).context("Failed to read the ID3v2 tag header")
@@ -352,6 +352,23 @@ impl fmt::Display for FrameHeaderLine<'_>
             frame.size,
             frame.flags
         )
+    }
+}
+
+/// Displays the heading of an embedded frame: its header line and its ID, description and size
+pub struct EmbeddedFrameHeading<'a>
+{
+    pub frame:  &'a Id3v2Frame,
+    pub indent: &'a str
+}
+
+impl fmt::Display for EmbeddedFrameHeading<'_>
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        let frame = self.frame;
+        write!(f, "{}", FrameHeaderLine { frame, indent: self.indent })?;
+        writeln!(f, "{}Frame: {} ({}) - Size: {} bytes", self.indent, frame.id, get_frame_description(&frame.id), frame.size)
     }
 }
 

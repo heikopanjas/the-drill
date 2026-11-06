@@ -295,7 +295,7 @@ impl SampleGroupDescriptionBox
                 check_records_fit(
                     &reader,
                     u64::from(entry_count) *
-                        if fixed.is_none() && version == 1
+                        if fixed.is_none() == true && version == 1
                         {
                             4
                         }

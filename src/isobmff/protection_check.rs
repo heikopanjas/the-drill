@@ -269,7 +269,7 @@ fn check_aux_info(container: &IsobmffBox, path: &str, base: Option<u64>, sizes: 
 {
     let Some((senc_box, senc)) = find(container, |content| match content
     {
-        | IsobmffContent::SampleEncryption(senc) if senc.iv_size.is_some() => Some(senc),
+        | IsobmffContent::SampleEncryption(senc) if senc.iv_size.is_some() == true => Some(senc),
         | _ => None
     })
     else

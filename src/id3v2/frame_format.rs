@@ -93,13 +93,13 @@ impl FrameFormat
         let compressed = flags & V4_COMPRESSION != 0;
         let data = reader.bytes(reader.remaining())?.to_vec();
 
-        if compressed == true && data_length.is_none()
+        if compressed == true && data_length.is_none() == true
         {
             problems.push("compressed frame has no data length indicator".to_string());
         }
         if let Some(length) = data_length &&
             compressed == false &&
-            encryption_method.is_none() &&
+            encryption_method.is_none() == true &&
             length as usize != data.len()
         {
             problems.push(format!("data length indicator is {}, but the frame data is {} bytes", length, data.len()));

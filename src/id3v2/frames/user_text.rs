@@ -1,16 +1,17 @@
 use std::fmt;
 
-/// User-Defined Text Information Frame (TXXX)
-///
-/// Structure: Text encoding + Description + Value
 use anyhow::anyhow;
 
 use crate::{
     Result,
     id3v2::text_encoding::{TextEncoding, split_terminated_text},
-    printable::Printable
+    printable::Printable,
+    require
 };
 
+/// User-Defined Text Information Frame (TXXX)
+///
+/// Structure: Text encoding + Description + Value
 #[derive(Debug, Clone)]
 pub struct UserTextFrame
 {
@@ -22,12 +23,14 @@ pub struct UserTextFrame
 impl UserTextFrame
 {
     /// Parse a TXXX frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty or has no text after the encoding byte, the encoding is unknown, or the text
+    /// cannot be decoded
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("User text frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("User text frame data is empty")));
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2

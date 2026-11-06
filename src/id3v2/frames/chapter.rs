@@ -1,9 +1,5 @@
 use std::fmt;
 
-/// Chapter Frame (CHAP)
-///
-/// Structure: Element ID + Start time + End time + Start offset + End offset + Sub-frames
-/// Part of ID3v2 Chapter Frame Addendum specification
 use anyhow::anyhow;
 
 use crate::{
@@ -11,9 +7,11 @@ use crate::{
     id3v2::{
         frame::{FrameContext, Id3v2Frame},
         text_encoding::decode_iso88591_string,
-        tools::{FrameHeaderLine, get_frame_description}
+        tools::EmbeddedFrameHeading
     },
-    printable::Printable
+    indented::Indented,
+    printable::Printable,
+    require
 };
 
 /// Format a timestamp from milliseconds to "hh:mm:ss.ms" format
@@ -28,6 +26,10 @@ pub fn format_timestamp(ms: u32) -> String
     format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, seconds, milliseconds)
 }
 
+/// Chapter Frame (CHAP)
+///
+/// Structure: Element ID + Start time + End time + Start offset + End offset + Sub-frames
+/// Part of ID3v2 Chapter Frame Addendum specification
 #[derive(Debug, Clone)]
 pub struct ChapterFrame
 {
@@ -48,12 +50,13 @@ pub struct ChapterFrame
 impl ChapterFrame
 {
     /// Parse a CHAP frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty, the element ID is unterminated, or the times are truncated
     pub fn parse(data: &[u8], context: &mut FrameContext) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("Chapter frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("Chapter frame data is empty")));
 
         let mut pos = 0;
 
@@ -163,21 +166,10 @@ impl fmt::Display for ChapterFrame
 /// Displays an embedded frame like a top-level frame, indented one level deeper
 pub fn display_embedded_frame_content(f: &mut fmt::Formatter<'_>, frame: &Id3v2Frame) -> fmt::Result
 {
-    write!(f, "{}", FrameHeaderLine { frame, indent: "        " })?;
-    writeln!(f, "        Frame: {} ({}) - Size: {} bytes", frame.id, get_frame_description(&frame.id), frame.size)?;
-    if let Some(content) = &frame.content
+    write!(f, "{}", EmbeddedFrameHeading { frame, indent: "        " })?;
+    match &frame.content
     {
-        for line in content.to_string().lines()
-        {
-            if line.is_empty() == false
-            {
-                writeln!(f, "            {}", line)?;
-            }
-            else
-            {
-                writeln!(f)?;
-            }
-        }
+        | Some(content) => write!(f, "{}", Indented { content, indent: "            " }),
+        | None => Ok(())
     }
-    Ok(())
 }

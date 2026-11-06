@@ -12,6 +12,10 @@ use crate::{
 };
 
 /// Reads an item ID that is 16 bits wide in `narrow` layouts and 32 bits wide otherwise
+///
+/// # Errors
+///
+/// Returns an error if the ID is truncated
 pub fn read_item_id(reader: &mut ByteReader, narrow: bool) -> Result<u32>
 {
     if narrow == true

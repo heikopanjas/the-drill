@@ -1,17 +1,18 @@
 use std::fmt;
 
-/// Text Information Frame (T*** frames except TXXX)
-///
-/// Structure: Text encoding + Information
-/// Examples: TIT2, TALB, TPE1, TPE2, TCON, TYER, etc.
 use anyhow::anyhow;
 
 use crate::{
     Result,
     id3v2::text_encoding::{TextEncoding, decode_text_with_encoding},
-    printable::Printable
+    printable::Printable,
+    require
 };
 
+/// Text Information Frame (T*** frames except TXXX)
+///
+/// Structure: Text encoding + Information
+/// Examples: TIT2, TALB, TPE1, TPE2, TCON, TYER, etc.
 #[derive(Debug, Clone)]
 pub struct TextFrame
 {
@@ -24,12 +25,14 @@ pub struct TextFrame
 impl TextFrame
 {
     /// Parse a text frame from raw data
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame is empty or has no text after the encoding byte, the encoding is unknown, or the text
+    /// cannot be decoded
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.is_empty()
-        {
-            return Err(anyhow!("Text frame data is empty"));
-        }
+        require!(data.is_empty() == false, Err(anyhow!("Text frame data is empty")));
 
         let encoding = TextEncoding::from_byte(data[0])?;
         if data.len() < 2

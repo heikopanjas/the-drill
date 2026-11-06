@@ -10,8 +10,9 @@ use crate::{
         frame::{Id3v2Frame, Id3v2FrameContent},
         frames::chapter::format_timestamp,
         tag::{FLAG_EXPERIMENTAL, FLAG_EXTENDED_HEADER, FLAG_FOOTER, FLAG_UNSYNCHRONISATION, Id3v2Tag, Id3v2TagBody},
-        tools::{FrameHeaderLine, get_frame_description}
+        tools::{EmbeddedFrameHeading, FrameHeaderLine}
     },
+    indented::Indented,
     printable::Printable
 };
 
@@ -226,23 +227,13 @@ fn render_raw_data(frame: &Id3v2Frame, indent: &str, out: &mut dyn Write) -> Res
 /// Writes an embedded frame at `indent`: header line, frame line, decoded content and data
 fn render_embedded_frame(frame: &Id3v2Frame, indent: &str, out: &mut dyn Write) -> Result<()>
 {
-    write!(out, "{}", FrameHeaderLine { frame, indent })?;
-    writeln!(out, "{}Frame: {} ({}) - Size: {} bytes", indent, frame.id, get_frame_description(&frame.id), frame.size)?;
+    let content_indent = format!("{}    ", indent);
+    write!(out, "{}", EmbeddedFrameHeading { frame, indent })?;
     if let Some(content) = &frame.content
     {
-        for line in content.to_string().lines()
-        {
-            if line.is_empty() == false
-            {
-                writeln!(out, "{}    {}", indent, line)?;
-            }
-            else
-            {
-                writeln!(out)?;
-            }
-        }
+        write!(out, "{}", Indented { content, indent: &content_indent })?;
     }
-    render_raw_data(frame, &format!("{}    ", indent), out)
+    render_raw_data(frame, &content_indent, out)
 }
 
 /// Writes the embedded frames of a CHAP or CTOC frame with their hexdumps

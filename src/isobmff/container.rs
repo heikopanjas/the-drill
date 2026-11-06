@@ -70,7 +70,7 @@ impl ContainerKind
     /// user data text in `udta`.
     pub fn of(box_type: &FourCc, parent_type: Option<&FourCc>) -> Option<Self>
     {
-        if parent_type.is_some_and(|parent| *parent == b"ilst")
+        if parent_type.is_some_and(|parent| *parent == b"ilst") == true
         {
             return Some(ContainerKind::MetadataItem);
         }
@@ -80,7 +80,7 @@ impl ContainerKind
             | b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"mvex" | b"moof" | b"traf" | b"mfra" | b"sinf" | b"rinf" | b"udta" |
             b"tref" | b"ilst" | b"trgr" | b"grpl" | b"schi" | b"wave" | b"iprp" | b"ipco" | b"gmhd" | b"tapt" => Some(ContainerKind::Plain),
             // In a QuickTime base media header, tmcd holds the timecode media information
-            | b"tmcd" if parent_type.is_some_and(|parent| *parent == b"gmhd") => Some(ContainerKind::Plain),
+            | b"tmcd" if parent_type.is_some_and(|parent| *parent == b"gmhd") == true => Some(ContainerKind::Plain),
             | b"iinf" => Some(ContainerKind::ItemInfo),
             | b"stsd" => Some(ContainerKind::SampleDescription),
             | b"dref" => Some(ContainerKind::DataReference),
