@@ -32,6 +32,25 @@ impl fmt::Display for DiagnosticKind
     }
 }
 
+/// Error for content that is well-formed but not supported, such as an unknown box version
+///
+/// [`DissectReport::push_error`] reports errors carrying this marker as [`DiagnosticKind::Unsupported`] and all other
+/// errors as [`DiagnosticKind::Malformed`].
+#[derive(Debug)]
+pub struct Unsupported(pub String);
+
+impl fmt::Display for Unsupported
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for Unsupported
+{
+}
+
 /// One problem found while dissecting, with the structure it concerns
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic
@@ -81,6 +100,20 @@ impl DissectReport
     pub fn push(&mut self, kind: DiagnosticKind, path: &str, offset: u64, message: impl fmt::Display)
     {
         self.diagnostics.push(Diagnostic { kind, path: path.to_string(), offset, message: format!("{:#}", message) });
+    }
+
+    /// Records a decoding error: `Unsupported` if it carries the [`Unsupported`] marker, otherwise `Malformed`
+    pub fn push_error(&mut self, path: &str, offset: u64, error: anyhow::Error)
+    {
+        let kind = if error.is::<Unsupported>() == true
+        {
+            DiagnosticKind::Unsupported
+        }
+        else
+        {
+            DiagnosticKind::Malformed
+        };
+        self.push(kind, path, offset, error);
     }
 
     /// Writes every diagnostic as one line, malformed structures marked `✗` and other findings `!`
@@ -144,6 +177,17 @@ mod tests
 
         assert_eq!(report.diagnostics()[0].message, "tkhd: need 4 bytes");
         assert!(report.has_malformed());
+    }
+
+    #[test]
+    fn test_push_error_classifies_unsupported_marker()
+    {
+        let mut report = DissectReport::default();
+        report.push_error("tkhd", 0, anyhow::Error::new(Unsupported("version 2".to_string())).context("tkhd"));
+        report.push_error("mvhd", 0, anyhow!("too short"));
+
+        let kinds: Vec<DiagnosticKind> = report.diagnostics().iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, [DiagnosticKind::Unsupported, DiagnosticKind::Malformed]);
     }
 
     #[test]

@@ -240,7 +240,7 @@ impl IsobmffDissector
             | Ok(prefix) => prefix,
             | Err(error) =>
             {
-                session.report.push(DiagnosticKind::Malformed, scope.path, isobmff_box.offset, error);
+                session.report.push_error(scope.path, isobmff_box.offset, error);
                 isobmff_box.data = prefix_bytes;
                 return Ok(());
             }
@@ -287,12 +287,17 @@ impl IsobmffDissector
         }
 
         isobmff_box.data = Self::read_bytes(file, isobmff_box.offset + isobmff_box.header_size, data_size)?;
-        match Self::decode_leaf(&isobmff_box.box_type, parent_type, &isobmff_box.data)
+        let mut problems = Vec::new();
+        match Self::decode_leaf(&isobmff_box.box_type, parent_type, &isobmff_box.data, &mut problems)
         {
             | Some(Ok(content)) => isobmff_box.content = Some(content),
-            | Some(Err(error)) => session.report.push(DiagnosticKind::Malformed, path, isobmff_box.offset, error),
+            | Some(Err(error)) => session.report.push_error(path, isobmff_box.offset, error.context(format!("{}-byte payload", data_size))),
             | None =>
             {}
+        }
+        for problem in problems
+        {
+            session.report.push(DiagnosticKind::Malformed, path, isobmff_box.offset, problem);
         }
         Ok(())
     }
@@ -370,21 +375,22 @@ impl IsobmffDissector
 
     /// Decodes a leaf payload with the decoder for `box_type` in a parent of `parent_type`
     ///
-    /// Returns `None` if the type has no decoder in this context. `mean` and `name` use the iTunes layout only inside a
-    /// freeform `----` item; elsewhere, such as QuickTime user data, their layout differs and they stay opaque.
-    fn decode_leaf(box_type: &FourCc, parent_type: Option<&FourCc>, data: &[u8]) -> Option<Result<IsobmffContent>>
+    /// Returns `None` if the type has no decoder in this context. Defects that do not prevent decoding are added to
+    /// `problems`. `mean` and `name` use the iTunes layout only inside a freeform `----` item; elsewhere, such as
+    /// QuickTime user data, their layout differs and they stay opaque.
+    fn decode_leaf(box_type: &FourCc, parent_type: Option<&FourCc>, data: &[u8], problems: &mut Vec<String>) -> Option<Result<IsobmffContent>>
     {
         let in_freeform_item = parent_type.is_some_and(|parent| *parent == b"----");
         let content = match box_type.as_bytes()
         {
-            | b"ftyp" => FileTypeBox::parse(data).map(IsobmffContent::FileType),
-            | b"mvhd" => MovieHeaderBox::parse(data).map(IsobmffContent::MovieHeader),
-            | b"tkhd" => TrackHeaderBox::parse(data).map(IsobmffContent::TrackHeader),
-            | b"mdhd" => MediaHeaderBox::parse(data).map(IsobmffContent::MediaHeader),
-            | b"hdlr" => HandlerBox::parse(data).map(IsobmffContent::Handler),
-            | b"vmhd" => VideoMediaHeaderBox::parse(data).map(IsobmffContent::VideoMediaHeader),
-            | b"smhd" => SoundMediaHeaderBox::parse(data).map(IsobmffContent::SoundMediaHeader),
-            | b"nmhd" => NullMediaHeaderBox::parse(data).map(IsobmffContent::NullMediaHeader),
+            | b"ftyp" | b"styp" => FileTypeBox::parse(data, problems).map(IsobmffContent::FileType),
+            | b"mvhd" => MovieHeaderBox::parse(data, problems).map(IsobmffContent::MovieHeader),
+            | b"tkhd" => TrackHeaderBox::parse(data, problems).map(IsobmffContent::TrackHeader),
+            | b"mdhd" => MediaHeaderBox::parse(data, problems).map(IsobmffContent::MediaHeader),
+            | b"hdlr" => HandlerBox::parse(data, problems).map(IsobmffContent::Handler),
+            | b"vmhd" => VideoMediaHeaderBox::parse(data, problems).map(IsobmffContent::VideoMediaHeader),
+            | b"smhd" => SoundMediaHeaderBox::parse(data, problems).map(IsobmffContent::SoundMediaHeader),
+            | b"nmhd" => NullMediaHeaderBox::parse(data, problems).map(IsobmffContent::NullMediaHeader),
             | b"stsd" => SampleDescriptionBox::parse(data).map(IsobmffContent::SampleDescription),
             | b"stts" => TimeToSampleBox::parse(data).map(IsobmffContent::TimeToSample),
             | b"stsc" => SampleToChunkBox::parse(data).map(IsobmffContent::SampleToChunk),
@@ -392,11 +398,11 @@ impl IsobmffDissector
             | b"stco" => ChunkOffsetBox::parse(data).map(IsobmffContent::ChunkOffset),
             | b"co64" => ChunkOffset64Box::parse(data).map(IsobmffContent::ChunkOffset64),
             | b"elst" => EditListBox::parse(data).map(IsobmffContent::EditList),
-            | b"url " => UrlEntryBox::parse(data).map(IsobmffContent::UrlEntry),
-            | b"urn " => UrnEntryBox::parse(data).map(IsobmffContent::UrnEntry),
-            | b"chap" => ChapterBox::parse(data).map(IsobmffContent::Chapter),
-            | b"mean" if in_freeform_item == true => MetadataMeanBox::parse(data).map(IsobmffContent::MetadataMean),
-            | b"name" if in_freeform_item == true => MetadataNameBox::parse(data).map(IsobmffContent::MetadataName),
+            | b"url " => UrlEntryBox::parse(data, problems).map(IsobmffContent::UrlEntry),
+            | b"urn " => UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
+            | b"chap" => ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
+            | b"mean" if in_freeform_item == true => MetadataMeanBox::parse(data, problems).map(IsobmffContent::MetadataMean),
+            | b"name" if in_freeform_item == true => MetadataNameBox::parse(data, problems).map(IsobmffContent::MetadataName),
             | _ => return None
         };
         Some(content)
@@ -928,5 +934,57 @@ mod tests
         let (boxes, session) = walk(&isobmff_box(b"udta", &name));
         assert!(boxes[0].children[0].content.is_none());
         assert!(session.report.diagnostics().is_empty());
+    }
+
+    /// Returns whether the deepest first box of `boxes` was decoded, and the kinds of all diagnostics
+    fn outcome(bytes: &[u8]) -> (bool, Vec<DiagnosticKind>)
+    {
+        let (boxes, session) = walk(bytes);
+        let mut target = &boxes[0];
+        while let Some(child) = target.children.first()
+        {
+            target = child;
+        }
+        (target.content.is_some(), session.report.diagnostics().iter().map(|d| d.kind).collect())
+    }
+
+    #[test]
+    fn test_decoder_outcomes_through_dispatcher()
+    {
+        use DiagnosticKind::{Malformed, Unsupported};
+
+        let hdlr = |name: &[u8]| full_box_payload(0, 0, &[&[0; 4][..], b"vide", &[0; 12], name].concat());
+        let freeform = |child: Vec<u8>| isobmff_box(b"ilst", &isobmff_box(b"----", &child));
+        let cases: Vec<(&str, Vec<u8>, bool, Vec<DiagnosticKind>)> = vec![
+            ("ftyp valid", isobmff_box(b"ftyp", b"isom\0\0\0\0isom"), true, vec![]),
+            ("ftyp truncated", isobmff_box(b"ftyp", b"isom"), false, vec![Malformed]),
+            ("ftyp partial brand", isobmff_box(b"ftyp", b"isom\0\0\0\0is"), true, vec![Malformed]),
+            ("mvhd short", isobmff_box(b"mvhd", &[0; 28]), false, vec![Malformed]),
+            ("mvhd version 2", isobmff_box(b"mvhd", &full_box_payload(2, 0, &[0; 108])), false, vec![Unsupported]),
+            ("tkhd version 2", isobmff_box(b"tkhd", &full_box_payload(2, 0, &[0; 92])), false, vec![Unsupported]),
+            ("mdhd bad language", isobmff_box(b"mdhd", &full_box_payload(0, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0xE8, 0, 0, 0, 0, 0x7C, 0, 0, 0])), true, vec![
+                Malformed,
+            ]),
+            ("hdlr valid", isobmff_box(b"hdlr", &hdlr(b"Video\0")), true, vec![]),
+            ("hdlr unterminated", isobmff_box(b"hdlr", &hdlr(b"Video")), true, vec![Malformed]),
+            ("vmhd wrong flags", isobmff_box(b"vmhd", &full_box_payload(0, 0, &[0; 8])), true, vec![Malformed]),
+            ("smhd version 1", isobmff_box(b"smhd", &full_box_payload(1, 0, &[0; 4])), false, vec![Unsupported]),
+            ("nmhd truncated", isobmff_box(b"nmhd", &[0; 3]), false, vec![Malformed]),
+            ("url located", isobmff_box(b"url ", &full_box_payload(0, 0, b"file.mp4\0")), true, vec![]),
+            ("url unterminated", isobmff_box(b"url ", &full_box_payload(0, 0, b"file.mp4")), true, vec![Malformed]),
+            ("urn version 1", isobmff_box(b"urn ", &full_box_payload(1, 0, b"n\0")), false, vec![Unsupported]),
+            ("chap partial id", isobmff_box(b"chap", &[0, 0, 0, 2, 0]), true, vec![Malformed]),
+            ("mean invalid utf-8", freeform(isobmff_box(b"mean", &full_box_payload(0, 0, b"\xFF"))), true, vec![Malformed]),
+            ("name version 1", freeform(isobmff_box(b"name", &full_box_payload(1, 0, b"KEY"))), false, vec![Unsupported]),
+            ("dref version 1", isobmff_box(b"dref", &full_box_payload(1, 0, &[0; 4])), false, vec![Unsupported]),
+            ("ipro version 1", isobmff_box(b"ipro", &full_box_payload(1, 0, &[0; 2])), false, vec![Unsupported]),
+            ("meta version 1", isobmff_box(b"meta", &full_box_payload(1, 0, &[])), false, vec![Unsupported]),
+            ("styp valid", isobmff_box(b"styp", b"msdh\0\0\0\0msdh"), true, vec![]),
+        ];
+
+        for (name, bytes, decoded, kinds) in cases
+        {
+            assert_eq!(outcome(&bytes), (decoded, kinds), "{}", name);
+        }
     }
 }

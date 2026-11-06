@@ -9,6 +9,7 @@ pub mod r#box;
 pub mod container;
 pub mod content;
 pub mod dissector;
+pub mod fields;
 pub mod fourcc;
 pub mod itunes_metadata;
 

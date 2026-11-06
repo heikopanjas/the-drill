@@ -1,8 +1,10 @@
 use std::fmt;
 
-use anyhow::anyhow;
-
-use crate::{Result, byte_reader::ByteReader};
+use crate::{
+    Result,
+    byte_reader::ByteReader,
+    isobmff::fields::{Duration, FullBoxHeader, Matrix, read_versioned_u64}
+};
 
 /// Track Header Box (tkhd)
 #[derive(Debug, Clone)]
@@ -13,10 +15,11 @@ pub struct TrackHeaderBox
     pub creation_time:     u64,
     pub modification_time: u64,
     pub track_id:          u32,
-    pub duration:          u64,
+    pub duration:          Duration,
     pub layer:             i16,
     pub alternate_group:   i16,
     pub volume:            f64,
+    pub matrix:            Matrix,
     pub width:             f64,
     pub height:            f64
 }
@@ -25,47 +28,36 @@ impl TrackHeaderBox
 {
     /// Parse tkhd (Track Header) box
     ///
-    /// Version 0 requires the complete 84-byte payload and version 1 the complete 96-byte payload.
+    /// Version 0 requires the complete 84-byte payload and version 1 the complete 96-byte payload. A zero track ID is
+    /// recorded in `problems`.
     ///
     /// # Errors
     ///
-    /// Returns an error if the version is unsupported or the payload is shorter than its version's layout
-    pub fn parse(data: &[u8]) -> Result<Self>
+    /// Returns an error if the payload is shorter than its version's layout, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
         let mut reader = ByteReader::new(data);
-        let version = reader.u8()?;
-        let flags = reader.u24()?;
-
-        let (creation_time, modification_time, track_id, duration) = match version
-        {
-            | 0 =>
-            {
-                let creation = u64::from(reader.u32()?);
-                let modification = u64::from(reader.u32()?);
-                let id = reader.u32()?;
-                reader.skip(4)?; // reserved
-                (creation, modification, id, u64::from(reader.u32()?))
-            }
-            | 1 =>
-            {
-                let creation = reader.u64()?;
-                let modification = reader.u64()?;
-                let id = reader.u32()?;
-                reader.skip(4)?; // reserved
-                (creation, modification, id, reader.u64()?)
-            }
-            | _ => return Err(anyhow!("Unsupported tkhd version {}", version))
-        };
-
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "tkhd", &[0, 1])?;
+        let creation_time = read_versioned_u64(&mut reader, version)?;
+        let modification_time = read_versioned_u64(&mut reader, version)?;
+        let track_id = reader.u32()?;
+        reader.skip(4)?; // reserved
+        let duration = Duration::read(&mut reader, version)?;
         reader.skip(8)?; // reserved
         let layer = reader.i16()?;
         let alternate_group = reader.i16()?;
         let volume = f64::from(reader.i16()?) / 256.0;
-        reader.skip(2 + 36)?; // reserved, transformation matrix
+        reader.skip(2)?; // reserved
+        let matrix = Matrix::read(&mut reader)?;
         let width = f64::from(reader.u32()?) / 65536.0;
         let height = f64::from(reader.u32()?) / 65536.0;
 
-        Ok(TrackHeaderBox { version, flags, creation_time, modification_time, track_id, duration, layer, alternate_group, volume, width, height })
+        if track_id == 0
+        {
+            problems.push("track_ID is 0, which is not a valid track ID".to_string());
+        }
+
+        Ok(TrackHeaderBox { version, flags, creation_time, modification_time, track_id, duration, layer, alternate_group, volume, matrix, width, height })
     }
 }
 
@@ -85,10 +77,15 @@ impl fmt::Display for TrackHeaderBox
         writeln!(f, "Creation Time: {} (Mac epoch)", self.creation_time)?;
         writeln!(f, "Modification Time: {} (Mac epoch)", self.modification_time)?;
         writeln!(f, "Track ID: {}", self.track_id)?;
-        writeln!(f, "Duration: {} units", self.duration)?;
+        match self.duration
+        {
+            | Duration::Known(units) => writeln!(f, "Duration: {} units", units)?,
+            | Duration::Unknown => writeln!(f, "Duration: unknown (all bits set)")?
+        }
         writeln!(f, "Layer: {}", self.layer)?;
         writeln!(f, "Alternate Group: {}", self.alternate_group)?;
         writeln!(f, "Volume: {:.2}", self.volume)?;
+        writeln!(f, "Matrix: {}", self.matrix)?;
         writeln!(f, "Width: {:.2} pixels", self.width)?;
         writeln!(f, "Height: {:.2} pixels", self.height)?;
         Ok(())
@@ -124,7 +121,11 @@ mod tests
         payload.extend((-1i16).to_be_bytes());
         payload.extend(2i16.to_be_bytes());
         payload.extend(0x0100i16.to_be_bytes());
-        payload.extend([0; 2 + 36]);
+        payload.extend([0; 2]);
+        for value in Matrix::IDENTITY.0
+        {
+            payload.extend(value.to_be_bytes());
+        }
         payload.extend((1920u32 << 16).to_be_bytes());
         payload.extend((1080u32 << 16).to_be_bytes());
         payload
@@ -138,18 +139,19 @@ mod tests
             let payload = tkhd_payload(version);
             assert_eq!(payload.len(), expected_len);
 
-            let tkhd = TrackHeaderBox::parse(&payload).unwrap();
+            let tkhd = TrackHeaderBox::parse(&payload, &mut Vec::new()).unwrap();
             assert_eq!(tkhd.version, version);
             assert_eq!(tkhd.flags, 7);
             assert_eq!(tkhd.creation_time, 10);
             assert_eq!(tkhd.modification_time, 20);
             assert_eq!(tkhd.track_id, 3);
-            assert_eq!(tkhd.duration, 40);
+            assert_eq!(tkhd.duration, Duration::Known(40));
             assert_eq!(tkhd.layer, -1);
             assert_eq!(tkhd.alternate_group, 2);
             assert_eq!(tkhd.volume, 1.0);
             assert_eq!(tkhd.width, 1920.0);
             assert_eq!(tkhd.height, 1080.0);
+            assert_eq!(tkhd.matrix, Matrix::IDENTITY);
         }
     }
 
@@ -161,7 +163,7 @@ mod tests
             let payload = tkhd_payload(version);
             for len in 0..payload.len()
             {
-                assert!(TrackHeaderBox::parse(&payload[..len]).is_err(), "version {} length {} must be rejected", version, len);
+                assert!(TrackHeaderBox::parse(&payload[..len], &mut Vec::new()).is_err(), "version {} length {} must be rejected", version, len);
             }
         }
     }
@@ -171,6 +173,16 @@ mod tests
     {
         let mut payload = tkhd_payload(1);
         payload[0] = 2;
-        assert!(TrackHeaderBox::parse(&payload).is_err());
+        assert!(TrackHeaderBox::parse(&payload, &mut Vec::new()).unwrap_err().is::<crate::diagnostic::Unsupported>());
+    }
+
+    #[test]
+    fn test_parse_reports_zero_track_id()
+    {
+        let mut payload = tkhd_payload(0);
+        payload[12..16].copy_from_slice(&[0; 4]);
+        let mut problems = Vec::new();
+        TrackHeaderBox::parse(&payload, &mut problems).unwrap();
+        assert_eq!(problems, ["track_ID is 0, which is not a valid track ID"]);
     }
 }

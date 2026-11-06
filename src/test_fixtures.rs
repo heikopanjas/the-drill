@@ -97,8 +97,17 @@ pub fn sample_isobmff_file() -> Vec<u8>
 {
     let mut tkhd = vec![0u8; 80];
     tkhd[8..12].copy_from_slice(&1u32.to_be_bytes());
+    for (index, value) in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000].iter().enumerate()
+    {
+        tkhd[36 + index * 4..40 + index * 4].copy_from_slice(&value.to_be_bytes());
+    }
     let mut mvhd = vec![0u8; 96];
     mvhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[92..96].copy_from_slice(&2u32.to_be_bytes());
+    for (index, value) in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000].iter().enumerate()
+    {
+        mvhd[32 + index * 4..36 + index * 4].copy_from_slice(&value.to_be_bytes());
+    }
     let mut mdhd = vec![0u8; 20];
     mdhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
 

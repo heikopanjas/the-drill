@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Result, byte_reader::ByteReader};
+use crate::{Result, byte_reader::ByteReader, isobmff::fields::FullBoxHeader};
 
 /// Item Protection Box (ipro) prefix: FullBox header and the number of protection scheme boxes that follow
 #[derive(Debug, Clone)]
@@ -20,11 +20,12 @@ impl ItemProtectionBox
     ///
     /// # Errors
     ///
-    /// Returns an error if fewer than 6 bytes are available
+    /// Returns an error if fewer than 6 bytes are available, or an unsupported-version error
     pub fn parse(data: &[u8]) -> Result<Self>
     {
         let mut reader = ByteReader::new(data);
-        Ok(ItemProtectionBox { version: reader.u8()?, flags: reader.u24()?, protection_count: u16::from_be_bytes(reader.array()?) })
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "ipro", &[0])?;
+        Ok(ItemProtectionBox { version, flags, protection_count: u16::from_be_bytes(reader.array()?) })
     }
 }
 

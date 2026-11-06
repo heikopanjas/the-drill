@@ -116,6 +116,7 @@ See skill: `git-workflow`
   - `src/isobmff/box.rs` - ISOBMFF box data structure and box type descriptions
   - `src/isobmff/fourcc.rs` - `FourCc`, the raw four-byte box type with escaped display
   - `src/isobmff/container.rs` - `ContainerKind`: which boxes are containers in which parent, and their prefixes before the first child
+  - `src/isobmff/fields.rs` - Shared field decoders: `FullBoxHeader` with supported versions, versioned widths, `Duration`, `Matrix`, language codes, null-terminated and UTF-8 strings, padding checks
   - `src/isobmff/content.rs` - Content enum and re-exports for all box types
   - `src/isobmff/dissector.rs` - ISO Base Media File Format (MP4, MOV, M4A, etc.) box dissection
   - `src/isobmff/itunes_metadata.rs` - iTunes metadata box content parsing and data types
@@ -149,6 +150,7 @@ See skill: `git-workflow`
 
 - **Common Dissector Trait**: All dissectors implement the `MediaDissector` trait providing `dissect()`, `can_handle()`, and metadata methods. Dissectors read from `&mut dyn ReadSeek`, so files and in-memory buffers are handled alike
 - **Dissection and Rendering Are Separate**: `dissect()` builds a format model and records problems in a `DissectSession`; it never prints. `Dissection::render()` writes the selected sections to any `Write`. New decoders must follow this split
+- **Decoder Contract**: ISOBMFF leaf decoders have the signature `parse(data, problems: &mut Vec<String>) -> Result<Self>`. Read fields with `ByteReader` and `FullBoxHeader::read(reader, type, supported_versions)`, which returns a `diagnostic::Unsupported` error for other versions. Return `Err` only when the box cannot be decoded at all (truncated layout); push defects that still allow decoding to `problems`, which the walker reports as `Malformed` next to the decoded content
 - **Diagnostics Contract**: Recoverable problems are diagnostics, not errors: `Malformed` for known structures that violate their specification (decoded content missing or partial), `Unsupported` for valid data kept raw, `LimitExceeded` for resource limits (reported once, at the first location). Only failures that prevent any dissection (I/O, detection) are `Err`. Never guess the next offset after an invalid size; stop the affected parent instead
 - **Exit Status**: 0 = no malformed structures, 1 = fatal error, 2 = dissection completed with malformed structures. Diagnostics go to standard error after the dissection output
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation

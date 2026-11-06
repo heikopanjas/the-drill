@@ -2,7 +2,7 @@ use std::fmt;
 
 use anyhow::anyhow;
 
-use crate::{Result, byte_reader::ByteReader, require};
+use crate::{Result, byte_reader::ByteReader, isobmff::fields::FullBoxHeader, require};
 
 /// Metadata Box (meta) layout
 ///
@@ -29,14 +29,13 @@ impl MetaBox
     ///
     /// # Errors
     ///
-    /// Returns an error if the payload is too short for a FullBox header
+    /// Returns an error if the payload is too short for a FullBox header, or an unsupported-version error
     pub fn parse(data: &[u8]) -> Result<Self>
     {
         require!(data.get(4..8) != Some(b"hdlr".as_slice()), Ok(MetaBox::QuickTime));
+        require!(data.is_empty() == false, Err(anyhow!("meta box has no FullBox header (version and flags) and no QuickTime 'hdlr' child")));
 
-        let mut reader = ByteReader::new(data);
-        let version = reader.u8().map_err(|_| anyhow!("meta box has no FullBox header (version and flags) and no QuickTime 'hdlr' child"))?;
-        let flags = reader.u24().map_err(|_| anyhow!("meta box FullBox header is truncated"))?;
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut ByteReader::new(data), "meta", &[0])?;
         Ok(MetaBox::Iso { version, flags })
     }
 

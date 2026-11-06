@@ -1,8 +1,6 @@
 use std::fmt;
 
-use anyhow::anyhow;
-
-use crate::Result;
+use crate::{Result, byte_reader::ByteReader, isobmff::fields::FullBoxHeader};
 
 /// Video Media Header Box (vmhd)
 #[derive(Debug, Clone)]
@@ -16,16 +14,23 @@ pub struct VideoMediaHeaderBox
 impl VideoMediaHeaderBox
 {
     /// Parse vmhd (Video Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// The specification requires flags 1; other flags are recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the 12-byte payload is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 12
-        {
-            return Err(anyhow!("vmhd box too short"));
-        }
+        let mut reader = ByteReader::new(data);
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "vmhd", &[0])?;
+        let graphics_mode = u16::from_be_bytes(reader.array()?);
+        let opcolor = [u16::from_be_bytes(reader.array()?), u16::from_be_bytes(reader.array()?), u16::from_be_bytes(reader.array()?)];
 
-        let version = data[0];
-        let graphics_mode = u16::from_be_bytes([data[4], data[5]]);
-        let opcolor = [u16::from_be_bytes([data[6], data[7]]), u16::from_be_bytes([data[8], data[9]]), u16::from_be_bytes([data[10], data[11]])];
+        if flags != 1
+        {
+            problems.push(format!("vmhd flags are 0x{:06X}, the specification requires 0x000001", flags));
+        }
 
         Ok(VideoMediaHeaderBox { version, graphics_mode, opcolor })
     }
@@ -53,16 +58,16 @@ pub struct SoundMediaHeaderBox
 impl SoundMediaHeaderBox
 {
     /// Parse smhd (Sound Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the 8-byte payload is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], _problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 8
-        {
-            return Err(anyhow!("smhd box too short"));
-        }
-
-        let version = data[0];
-        let balance_fixed = i16::from_be_bytes([data[4], data[5]]);
-        let balance = (balance_fixed as f64) / 256.0;
+        let mut reader = ByteReader::new(data);
+        let version = FullBoxHeader::read(&mut reader, "smhd", &[0])?.version;
+        let balance = f64::from(reader.i16()?) / 256.0;
+        reader.skip(2)?; // reserved
 
         Ok(SoundMediaHeaderBox { version, balance })
     }
@@ -88,14 +93,13 @@ pub struct NullMediaHeaderBox
 impl NullMediaHeaderBox
 {
     /// Parse nmhd (Null Media Header) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FullBox header is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], _problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 4
-        {
-            return Err(anyhow!("nmhd box too short"));
-        }
-
-        let version = data[0];
+        let version = FullBoxHeader::read(&mut ByteReader::new(data), "nmhd", &[0])?.version;
         Ok(NullMediaHeaderBox { version })
     }
 }
@@ -106,5 +110,50 @@ impl fmt::Display for NullMediaHeaderBox
     {
         writeln!(f, "Version: {}", self.version)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::diagnostic::Unsupported;
+
+    #[test]
+    fn test_vmhd_layout_and_flags()
+    {
+        let payload = [0, 0, 0, 1, 0, 0x40, 0, 1, 0, 2, 0, 3];
+        let mut problems = Vec::new();
+        let vmhd = VideoMediaHeaderBox::parse(&payload, &mut problems).unwrap();
+        assert_eq!((vmhd.graphics_mode, vmhd.opcolor), (0x40, [1, 2, 3]));
+        assert!(problems.is_empty());
+
+        VideoMediaHeaderBox::parse(&[0; 12], &mut problems).unwrap();
+        assert_eq!(problems.len(), 1);
+        for len in 0..12
+        {
+            assert!(VideoMediaHeaderBox::parse(&payload[..len], &mut Vec::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn test_smhd_and_nmhd_layouts()
+    {
+        let smhd = SoundMediaHeaderBox::parse(&[0, 0, 0, 0, 0xFF, 0x00, 0, 0], &mut Vec::new()).unwrap();
+        assert_eq!(smhd.balance, -1.0);
+        for len in 0..8
+        {
+            assert!(SoundMediaHeaderBox::parse(&[0; 8][..len], &mut Vec::new()).is_err());
+        }
+        assert_eq!(NullMediaHeaderBox::parse(&[0, 0, 0, 0], &mut Vec::new()).unwrap().version, 0);
+        assert!(NullMediaHeaderBox::parse(&[0, 0, 0], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_unknown_versions_are_unsupported()
+    {
+        assert!(VideoMediaHeaderBox::parse(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+        assert!(SoundMediaHeaderBox::parse(&[1, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+        assert!(NullMediaHeaderBox::parse(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
     }
 }

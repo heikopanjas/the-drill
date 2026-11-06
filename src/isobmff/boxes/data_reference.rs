@@ -1,10 +1,12 @@
 use std::fmt;
 
-use anyhow::anyhow;
+use crate::{
+    Result,
+    byte_reader::ByteReader,
+    isobmff::fields::{FullBoxHeader, check_padding, read_null_terminated}
+};
 
-use crate::Result;
-
-/// Data Reference Box (dref)
+/// Data Reference Box (dref) prefix: FullBox header and the number of data entries that follow
 #[derive(Debug, Clone)]
 pub struct DataReferenceBox
 {
@@ -14,18 +16,16 @@ pub struct DataReferenceBox
 
 impl DataReferenceBox
 {
-    /// Parse dref (Data Reference) box
+    /// Parse the dref prefix from the start of its payload
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if fewer than 8 bytes are available, or an unsupported-version error
     pub fn parse(data: &[u8]) -> Result<Self>
     {
-        if data.len() < 8
-        {
-            return Err(anyhow!("dref box too short"));
-        }
-
-        let version = data[0];
-        let entry_count = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-
-        Ok(DataReferenceBox { version, entry_count })
+        let mut reader = ByteReader::new(data);
+        let version = FullBoxHeader::read(&mut reader, "dref", &[0])?.version;
+        Ok(DataReferenceBox { version, entry_count: reader.u32()? })
     }
 }
 
@@ -39,40 +39,45 @@ impl fmt::Display for DataReferenceBox
     }
 }
 
+/// Data entry flag: the media data is in the same file as the box, and no location follows
+const SELF_CONTAINED: u32 = 0x000001;
+
 /// URL Entry Box (url )
 #[derive(Debug, Clone)]
 pub struct UrlEntryBox
 {
     pub version:  u8,
     pub flags:    u32,
-    pub location: String
+    /// Location of the media data; absent for self-contained entries
+    pub location: Option<String>
 }
 
 impl UrlEntryBox
 {
     /// Parse url  (URL entry) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// Without the self-contained flag a null-terminated location is required; problems with it, or non-zero bytes
+    /// after it, are recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FullBox header is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 4
-        {
-            return Err(anyhow!("url box too short"));
-        }
+        let mut reader = ByteReader::new(data);
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "url ", &[0])?;
+        let rest = reader.bytes(reader.remaining())?;
 
-        let version = data[0];
-        let flags = u32::from_be_bytes([0, data[1], data[2], data[3]]);
-
-        // If flag 0x000001 is set, data is in the same file (no URL)
-        let location = if (flags & 0x000001) != 0
+        let location = if flags & SELF_CONTAINED != 0
         {
-            "(data in same file)".to_string()
-        }
-        else if data.len() > 4
-        {
-            String::from_utf8_lossy(&data[4..]).trim_end_matches('\0').to_string()
+            check_padding(rest, "a self-contained entry", problems);
+            None
         }
         else
         {
-            String::new()
+            let (location, rest) = read_null_terminated(rest, "location", problems);
+            check_padding(rest, "the location", problems);
+            Some(location)
         };
 
         Ok(UrlEntryBox { version, flags, location })
@@ -85,9 +90,10 @@ impl fmt::Display for UrlEntryBox
     {
         writeln!(f, "Version: {}", self.version)?;
         writeln!(f, "Flags: 0x{:06X}", self.flags)?;
-        if self.location.is_empty() == false
+        match &self.location
         {
-            writeln!(f, "Location: {}", self.location)?;
+            | Some(location) => writeln!(f, "Location: {}", location)?,
+            | None => writeln!(f, "Location: (data in same file)")?
         }
         Ok(())
     }
@@ -100,38 +106,36 @@ pub struct UrnEntryBox
     pub version:  u8,
     pub flags:    u32,
     pub name:     String,
-    pub location: String
+    /// Optional location of the media data
+    pub location: Option<String>
 }
 
 impl UrnEntryBox
 {
     /// Parse urn  (URN entry) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// The null-terminated name is required and the null-terminated location optional; problems with either, or
+    /// non-zero bytes after them, are recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FullBox header is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 4
+        let mut reader = ByteReader::new(data);
+        let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "urn ", &[0])?;
+
+        let (name, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "name", problems);
+        let location = if rest.is_empty() == true
         {
-            return Err(anyhow!("urn box too short"));
+            None
         }
-
-        let version = data[0];
-        let flags = u32::from_be_bytes([0, data[1], data[2], data[3]]);
-
-        // Parse null-terminated name and location strings
-        let mut name = String::new();
-        let mut location = String::new();
-
-        if data.len() > 4
+        else
         {
-            let payload = &data[4..];
-            if let Some(null_pos) = payload.iter().position(|&b| b == 0)
-            {
-                name = String::from_utf8_lossy(&payload[..null_pos]).to_string();
-                if null_pos + 1 < payload.len()
-                {
-                    location = String::from_utf8_lossy(&payload[null_pos + 1..]).trim_end_matches('\0').to_string();
-                }
-            }
-        }
+            let (location, rest) = read_null_terminated(rest, "location", problems);
+            check_padding(rest, "the location", problems);
+            Some(location)
+        };
 
         Ok(UrnEntryBox { version, flags, name, location })
     }
@@ -143,14 +147,58 @@ impl fmt::Display for UrnEntryBox
     {
         writeln!(f, "Version: {}", self.version)?;
         writeln!(f, "Flags: 0x{:06X}", self.flags)?;
-        if self.name.is_empty() == false
+        writeln!(f, "Name: {}", self.name)?;
+        if let Some(location) = &self.location
         {
-            writeln!(f, "Name: {}", self.name)?;
-        }
-        if self.location.is_empty() == false
-        {
-            writeln!(f, "Location: {}", self.location)?;
+            writeln!(f, "Location: {}", location)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::diagnostic::Unsupported;
+
+    #[test]
+    fn test_url_self_contained_and_located()
+    {
+        let mut problems = Vec::new();
+        assert_eq!(UrlEntryBox::parse(&[0, 0, 0, 1], &mut problems).unwrap().location, None);
+        assert_eq!(UrlEntryBox::parse(b"\0\0\0\0http://x\0", &mut problems).unwrap().location.as_deref(), Some("http://x"));
+        assert!(problems.is_empty());
+
+        UrlEntryBox::parse(b"\0\0\0\0http://x", &mut problems).unwrap();
+        UrlEntryBox::parse(b"\0\0\0\x01junk", &mut problems).unwrap();
+        assert_eq!(problems, ["location is not null-terminated", "4 unexpected bytes after a self-contained entry"]);
+    }
+
+    #[test]
+    fn test_urn_name_and_optional_location()
+    {
+        let mut problems = Vec::new();
+        let urn = UrnEntryBox::parse(b"\0\0\0\0urn:x\0", &mut problems).unwrap();
+        assert_eq!((urn.name.as_str(), urn.location), ("urn:x", None));
+        let urn = UrnEntryBox::parse(b"\0\0\0\0urn:x\0http://y\0", &mut problems).unwrap();
+        assert_eq!(urn.location.as_deref(), Some("http://y"));
+        assert!(problems.is_empty());
+
+        UrnEntryBox::parse(b"\0\0\0\0", &mut problems).unwrap();
+        assert_eq!(problems, ["name is not null-terminated"]);
+    }
+
+    #[test]
+    fn test_entries_reject_short_and_unknown_versions()
+    {
+        for len in 0..4
+        {
+            assert!(UrlEntryBox::parse(&[0, 0, 0, 1][..len], &mut Vec::new()).is_err());
+            assert!(UrnEntryBox::parse(&[0; 4][..len], &mut Vec::new()).is_err());
+            assert!(DataReferenceBox::parse(&[0; 8][..len]).is_err());
+        }
+        assert!(UrlEntryBox::parse(&[1, 0, 0, 1], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+        assert!(DataReferenceBox::parse(&[1, 0, 0, 0, 0, 0, 0, 0]).unwrap_err().is::<Unsupported>());
     }
 }

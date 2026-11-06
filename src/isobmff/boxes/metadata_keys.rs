@@ -1,8 +1,10 @@
 use std::fmt;
 
-use anyhow::anyhow;
-
-use crate::Result;
+use crate::{
+    Result,
+    byte_reader::ByteReader,
+    isobmff::fields::{FullBoxHeader, decode_utf8}
+};
 
 /// iTunes Metadata Mean/Namespace Box (mean)
 #[derive(Debug, Clone)]
@@ -15,23 +17,17 @@ pub struct MetadataMeanBox
 impl MetadataMeanBox
 {
     /// Parse mean (iTunes Metadata Mean/Namespace) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// The namespace is UTF-8 up to the end of the box; invalid UTF-8 is recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FullBox header is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 4
-        {
-            return Err(anyhow!("mean box too short"));
-        }
-
-        let version = data[0];
-        let namespace = if data.len() > 4
-        {
-            String::from_utf8_lossy(&data[4..]).trim_end_matches('\0').to_string()
-        }
-        else
-        {
-            String::new()
-        };
-
+        let mut reader = ByteReader::new(data);
+        let version = FullBoxHeader::read(&mut reader, "mean", &[0])?.version;
+        let namespace = decode_utf8(reader.bytes(reader.remaining())?, "namespace", problems);
         Ok(MetadataMeanBox { version, namespace })
     }
 }
@@ -57,23 +53,17 @@ pub struct MetadataNameBox
 impl MetadataNameBox
 {
     /// Parse name (iTunes Metadata Name) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// The name is UTF-8 up to the end of the box; invalid UTF-8 is recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FullBox header is truncated, or an unsupported-version error
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 4
-        {
-            return Err(anyhow!("name box too short"));
-        }
-
-        let version = data[0];
-        let name = if data.len() > 4
-        {
-            String::from_utf8_lossy(&data[4..]).trim_end_matches('\0').to_string()
-        }
-        else
-        {
-            String::new()
-        };
-
+        let mut reader = ByteReader::new(data);
+        let version = FullBoxHeader::read(&mut reader, "name", &[0])?.version;
+        let name = decode_utf8(reader.bytes(reader.remaining())?, "name", problems);
         Ok(MetadataNameBox { version, name })
     }
 }
@@ -85,5 +75,35 @@ impl fmt::Display for MetadataNameBox
         writeln!(f, "Version: {}", self.version)?;
         writeln!(f, "Name: {}", self.name)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::diagnostic::Unsupported;
+
+    #[test]
+    fn test_parse_strings_and_problems()
+    {
+        let mut problems = Vec::new();
+        assert_eq!(MetadataMeanBox::parse(b"\0\0\0\0com.apple.iTunes", &mut problems).unwrap().namespace, "com.apple.iTunes");
+        assert_eq!(MetadataNameBox::parse(b"\0\0\0\0", &mut problems).unwrap().name, "");
+        assert!(problems.is_empty());
+
+        MetadataNameBox::parse(b"\0\0\0\0\xFF", &mut problems).unwrap();
+        assert_eq!(problems, ["name is not valid UTF-8"]);
+    }
+
+    #[test]
+    fn test_parse_short_and_unsupported()
+    {
+        for len in 0..4
+        {
+            assert!(MetadataMeanBox::parse(&[0; 4][..len], &mut Vec::new()).is_err());
+            assert!(MetadataNameBox::parse(&[0; 4][..len], &mut Vec::new()).is_err());
+        }
+        assert!(MetadataMeanBox::parse(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
     }
 }

@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.4.0, validated header and string decoders, 19:25 CET)
+
+- fixed f12: isobmff header decoders check their complete layout per version (mvhd now needs its full 100/112 bytes and shows matrix and next track id), and unknown versions are reported as unsupported instead of being read as version 0
+- zero timescales no longer produce nan durations, all-ones durations show as unknown, and invalid language codes, zero track ids and wrong vmhd flags are reported as malformed next to the decoded fields
+- fixed f13: unterminated or non-utf-8 strings, bytes after them, and partial ftyp brands or chap track ids are reported instead of silently trimmed or dropped; hdlr reads quicktime counted names
+- added src/isobmff/fields.rs with shared field decoders and an `Unsupported` error marker that the report classifies as unsupported
+- rationale: decoders accepted truncated or unknown layouts and hid encoding defects
+- version bump: 3.3.0 to 3.4.0 (MINOR - new output fields and diagnostics)
+
 ### 2026-11-06 (v3.3.0, structural format detection, 18:40 CET)
 
 - fixed f10: isobmff is detected by walking the first top-level boxes instead of requiring `ftyp` first with a listed brand; leading free boxes, any brand such as avif, extended-size ftyp, fragment segments and old mov files are now recognized

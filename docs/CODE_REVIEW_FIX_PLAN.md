@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0) and 06 (v3.3.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0) and 07 (v3.4.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -691,7 +691,26 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   handling and brand-independent recognition; decide explicit override behavior.
   Acceptance: ten-byte ID3v2 and supported ISOBMFF layouts select the right
   dissector without classifying arbitrary bytes as a known format. Depends on 05.
-- [ ] **07 — Existing header/string decoders (F12/F13).** Validate all 21 current
+- [x] **07 — Existing header/string decoders (F12/F13).** Done in 3.4.0 for
+  ftyp/styp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, chap,
+  mean, name, ipro and meta; the sample and edit tables stay with step 08.
+  Decoders read through `ByteReader` and `FullBoxHeader::read` with explicit
+  supported versions; other versions raise `diagnostic::Unsupported`, which
+  the report classifies as unsupported. Complete layouts are required (mvhd
+  100/112 bytes with matrix and next track ID). Defects that still allow
+  decoding go to a `problems` list and become malformed diagnostics beside the
+  decoded fields: zero timescale (durations then omit seconds instead of
+  NaN), zero track or next-track ID, invalid packed language (QuickTime
+  Macintosh codes and 0x7FFF are accepted), vmhd flags other than 1, partial
+  ftyp brands or chap IDs, track ID 0 in chap, unterminated or non-UTF-8
+  strings and non-zero bytes after them. hdlr reads QuickTime counted names
+  for `mhlr`/`dhlr` components; `url` locations and `urn` names are required
+  unless self-contained. All-ones durations display as unknown. Shared
+  helpers live in `src/isobmff/fields.rs`. A table-driven test checks 22
+  outcomes through the real dispatcher; fuzzing the ISOBMFF targets for 3
+  minutes each (5.4M runs) found no failures. Mac-epoch date formatting was
+  not added; timestamps stay raw. Original step text follows.
+  **07 — Existing header/string decoders (F12/F13).** Validate all 21 current
   decoder layouts and supported versions/flags; fix sentinel/timing/language and
   context-sensitive strings. Acceptance: each matrix row has valid, boundary and
   malformed tests, with errors exposed through the real dispatcher. Depends on 05.

@@ -17,6 +17,7 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 
 - **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
 - **Descriptions for 221 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
+- **Validated decoders**: every decoder checks its complete layout for its version (for example 100 or 112 bytes for `mvhd`), reports unknown versions as unsupported, and reports defects that still allow decoding, such as a zero timescale or track ID, an invalid language code, an unterminated or non-UTF-8 string, or a partial brand or track ID, as malformed while showing the decoded fields
 - **Typed decoders for 22 box types**: ftyp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, stsc, stsz, stco, co64, elst, chap, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
 - **Context-aware containers**: `meta` is read in both the ISO (FullBox) and QuickTime layouts; children of `ilst` are metadata items whatever their type code, while the same codes elsewhere (such as `©nam` user data in `udta`) are leaf boxes; `dref` and `ipro` entry counts are checked against their children
 - **Exact box types**: binary type codes are shown escaped (`\x00\x00\x00\x01`), and `uuid` boxes show their 16-byte user type
@@ -136,13 +137,13 @@ The dissection is written to standard output. Problems are listed afterwards on 
 line each, with the path and offset of the affected box or frame:
 
 ```text
-✗ malformed 'moov/mvhd' at offset 0x00000024: mvhd box too short
+✗ malformed 'moov/mvhd' at offset 0x00000024: 2-byte payload: Need 3 bytes at offset 1, only 1 remain
 ! unsupported 'TYER' at offset 0x00000000: 'TYER' is not a valid ID3v2.4 frame ID (may be from ID3v2.3 or other version)
 ! limit exceeded 'CHAP/CHAP/CHAP/CHAP/CHAP' at offset 0x00000000: Embedded frame depth limit of 4 reached; deeper sub-frames are not decoded
 ```
 
 - **malformed** (`✗`) - a known structure violates its specification; it is shown without (or with partial) decoded content
-- **unsupported** (`!`) - a structure is kept as raw data because it is not defined for this context
+- **unsupported** (`!`) - a structure is kept as raw data because it is not defined for this context, or uses a version the decoder does not support
 - **limit exceeded** (`!`) - a resource limit was reached; later content of the same kind is not dissected
 
 | Exit status | Meaning |

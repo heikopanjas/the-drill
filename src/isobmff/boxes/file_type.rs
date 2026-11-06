@@ -1,41 +1,38 @@
 use std::fmt;
 
-use anyhow::anyhow;
+use crate::{Result, byte_reader::ByteReader, isobmff::fourcc::FourCc};
 
-use crate::Result;
-
-/// File Type Box (ftyp)
+/// File Type Box (ftyp); `styp` uses the same layout
 #[derive(Debug, Clone)]
 pub struct FileTypeBox
 {
-    pub major_brand:       String,
+    pub major_brand:       FourCc,
     pub minor_version:     u32,
-    pub compatible_brands: Vec<String>
+    pub compatible_brands: Vec<FourCc>
 }
 
 impl FileTypeBox
 {
     /// Parse ftyp (File Type) box
-    pub fn parse(data: &[u8]) -> Result<Self>
+    ///
+    /// Trailing bytes that do not form a whole compatible brand are recorded in `problems`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the major brand or minor version is truncated
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        if data.len() < 8
+        let mut reader = ByteReader::new(data);
+        let major_brand = FourCc(reader.array()?);
+        let minor_version = reader.u32()?;
+
+        let (brands, remainder) = reader.bytes(reader.remaining())?.as_chunks::<4>();
+        if remainder.is_empty() == false
         {
-            return Err(anyhow!("ftyp box too short"));
+            problems.push(format!("{} trailing bytes do not form a whole compatible brand", remainder.len()));
         }
 
-        let major_brand = String::from_utf8_lossy(&data[0..4]).to_string();
-        let minor_version = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-
-        let mut compatible_brands = Vec::new();
-        for chunk in data[8..].chunks(4)
-        {
-            if chunk.len() == 4
-            {
-                compatible_brands.push(String::from_utf8_lossy(chunk).to_string());
-            }
-        }
-
-        Ok(FileTypeBox { major_brand, minor_version, compatible_brands })
+        Ok(FileTypeBox { major_brand, minor_version, compatible_brands: brands.iter().map(|&brand| FourCc(brand)).collect() })
     }
 }
 
@@ -47,10 +44,36 @@ impl fmt::Display for FileTypeBox
         writeln!(f, "Minor Version: {}", self.minor_version)?;
         if self.compatible_brands.is_empty() == false
         {
-            write!(f, "Compatible Brands: ")?;
-            let brands: Vec<String> = self.compatible_brands.iter().map(|b| format!("'{}'", b)).collect();
-            writeln!(f, "{}", brands.join(", "))?;
+            let brands: Vec<String> = self.compatible_brands.iter().map(|brand| format!("'{}'", brand)).collect();
+            writeln!(f, "Compatible Brands: {}", brands.join(", "))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn test_parse_brands_and_partial_brand()
+    {
+        let mut problems = Vec::new();
+        let ftyp = FileTypeBox::parse(b"isom\0\0\x02\0isomiso2", &mut problems).unwrap();
+        assert_eq!((ftyp.major_brand, ftyp.minor_version), (FourCc(*b"isom"), 512));
+        assert_eq!(ftyp.compatible_brands, [FourCc(*b"isom"), FourCc(*b"iso2")]);
+        assert!(problems.is_empty());
+
+        for extra in 1..4
+        {
+            let payload = [&b"isom\0\0\0\0isom"[..], &b"abc"[..extra]].concat();
+            FileTypeBox::parse(&payload, &mut problems).unwrap();
+        }
+        assert_eq!(problems.len(), 3);
+        for len in 0..8
+        {
+            assert!(FileTypeBox::parse(&b"isom\0\0\0\0"[..len], &mut Vec::new()).is_err());
+        }
     }
 }
