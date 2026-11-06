@@ -4,6 +4,35 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.0.0, restore review formatting target, 13:34 CET)
+
+- aligned the fix plan and AGENTS.md with the latest rust skill restoring 167-column formatting and function-signature width
+- removed the obsolete 100-column migration task and updated finding f24, step 15, validation criteria, and the skill migration map
+- rationale: the existing rustfmt width already matches the revised convention; retain the remaining remediation work and original review evidence
+- version bump: none, documentation only
+
+### 2026-11-06 (v3.0.0, review plan skill alignment, 13:28 CET)
+
+- updated findings f24/f25 and implementation steps for anyhow, entry-only require guards, shared logic, collection and loop rules, 100-column formatting, and crate-level lint allowances
+- moved the shared library/error foundation ahead of diagnostic migration and added explicit acceptance checks and a skill migration map
+- rationale: align pending remediation with the user-updated rust conventions while preserving original format findings, probe evidence, and all 221 named box entries
+- recorded the target conventions in AGENTS.md; source, dependencies, formatter configuration, and user-edited skills remain unchanged by this revision
+- version bump: none, review documentation only
+
+### 2026-11-06 (v3.0.0, code review and remediation plan, 13:17 CET)
+
+- added docs/CODE_REVIEW_FIX_PLAN.md with 26 findings, a complete inventory of 221 named box types, decoder coverage gaps, and 16 ordered implementation steps
+- recorded local debug/release builds, formatting, zero-test baseline, two strict clippy failures, and 20 synthetic diagnostic probes
+- rationale: prioritize malformed-input safety and accurate diagnostics before extending format coverage; keep proposed fixes explicitly pending
+- linked the review tracker from AGENTS.md; production code remains unchanged
+- version bump: none, review documentation only
+
+### 2026-11-06 (v3.0.0, rust skill frontmatter fix, 12:59 CET)
+
+- added YAML frontmatter with name and description to rust-coding-conventions and rust-build-commands
+- rationale: both skills were missing the metadata required for skill discovery
+- version bump: none, skill metadata only
+
 ### 2026-11-06 (v3.0.0, log and remote fixes, afternoon)
 
 - removed the 2025-10-05 v0.1.0 initial setup entry, an exception to append-only made at the user's request

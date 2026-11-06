@@ -174,11 +174,14 @@ See skill: `git-workflow`
 - API documentation: Rustdoc in source files
 - README updates: Keep README updated with project status and usage
 - Changelog: Maintain `UPDATES.md` as the evolving project decision log
+- Review tracking: `docs/CODE_REVIEW_FIX_PLAN.md` records the November 6, 2026 review findings, ISOBMFF capability inventory, and pending remediation checklist. Its proposed fixes are not implemented conventions; update their status and record resulting decisions as work proceeds.
 
 ## Rust Coding Standards
 
 Load the `rust-coding-conventions` skill before writing, reviewing, or refactoring Rust code.
 Load the `rust-build-commands` skill when building or running the project.
+
+The updated Rust skill is the target for remediation: use `anyhow::Result` re-exported from `src/lib.rs`, a single exported `require!` macro for function-entry preconditions only, shared logic and grouped parameters, plain collections with slice getters, 167-column formatting, and documented crate-level Clippy allowances. Prefer branch chains over loop `continue` guards and `Option` for absent values while preserving meaningful unknown protocol data. The existing formatter width already matches; remaining code, dependency, and lint-configuration migration is tracked in `docs/CODE_REVIEW_FIX_PLAN.md` and remains pending.
 
 ## Development Workflow
 

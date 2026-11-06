@@ -1,10 +1,13 @@
-.agents/skills/git-workflow/SKILL.md:
-  original_sha: e77221a6957de986cdd456c69f80d4009ac8bf5e118a3e926c47260746ae92be
+.claude/skills/recent-updates/SKILL.md:
+  original_sha: 27fbb14192738a4e76042bf7322b4b529f4996354fa427700624deccd3ef6dc9
   template_version: 5
-  installed_date: 2026-11-06T11:36:37.717686+00:00
-  lang: []
-  agent: []
-  ref_count: 0
+  installed_date: 2026-11-06T11:53:02.014947+00:00
+  lang:
+  - rust
+  agent:
+  - claude
+  - codex
+  ref_count: 3
   category: skill
   origin: slopctl-starter
 CLAUDE.md:
@@ -17,23 +20,97 @@ CLAUDE.md:
   ref_count: 1
   category: agent
   origin: slopctl-starter
-UPDATES.md:
-  original_sha: ff56fd563cb60b9073230b3b0721e5687c98fd7888129b47f2bbc557e9c9c940
+.codex/skills/init-session/SKILL.md:
+  original_sha: 2b17c8bda8d2c9e8cbb9ff9f072a2355cb5e31c53774a2d0e6b64708300367a9
   template_version: 5
-  installed_date: 2026-11-06T11:36:37.719042+00:00
+  installed_date: 2026-11-06T11:53:02.014915+00:00
   lang: []
+  agent:
+  - codex
+  ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.claude/skills/rust-coding-conventions/SKILL.md:
+  original_sha: 8771100f70d97593c48132d6e0377ddfae42114ef7950936c9594a1cf2152f4f
+  template_version: 5
+  installed_date: 2026-11-06T12:33:16.528809+00:00
+  lang:
+  - rust
   agent: []
-  ref_count: 0
-  category: integration
+  ref_count: 1
+  category: skill
   origin: slopctl-starter
 .agents/skills/semantic-versioning/SKILL.md:
   original_sha: d313d5c1a851aaf9b8cebc250e280cbe37bc70fdb06d95f74de6b60eafdf5f4d
   template_version: 5
-  installed_date: 2026-11-06T11:36:37.718479+00:00
+  installed_date: 2026-11-06T11:53:02.014937+00:00
   lang: []
-  agent: []
-  ref_count: 0
+  agent:
+  - codex
+  ref_count: 1
   category: skill
+  origin: slopctl-starter
+.agents/skills/rust-build-commands/SKILL.md:
+  original_sha: 09012d67c6ea377c955853f6ced059dcb896e66b327c30fae2f078a502191085
+  template_version: 5
+  installed_date: 2026-11-06T12:25:27.120013+00:00
+  lang:
+  - rust
+  agent: []
+  ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.claude/skills/semantic-versioning/SKILL.md:
+  original_sha: d313d5c1a851aaf9b8cebc250e280cbe37bc70fdb06d95f74de6b60eafdf5f4d
+  template_version: 5
+  installed_date: 2026-11-06T11:53:02.014940+00:00
+  lang:
+  - rust
+  agent:
+  - claude
+  - codex
+  ref_count: 3
+  category: skill
+  origin: slopctl-starter
+.agents/skills/recent-updates/SKILL.md:
+  original_sha: 27fbb14192738a4e76042bf7322b4b529f4996354fa427700624deccd3ef6dc9
+  template_version: 5
+  installed_date: 2026-11-06T11:53:02.014943+00:00
+  lang: []
+  agent:
+  - codex
+  ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.claude/skills/rust-build-commands/SKILL.md:
+  original_sha: 09012d67c6ea377c955853f6ced059dcb896e66b327c30fae2f078a502191085
+  template_version: 5
+  installed_date: 2026-11-06T12:25:16.487336+00:00
+  lang:
+  - rust
+  agent: []
+  ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.agents/skills/git-workflow/SKILL.md:
+  original_sha: e77221a6957de986cdd456c69f80d4009ac8bf5e118a3e926c47260746ae92be
+  template_version: 5
+  installed_date: 2026-11-06T11:53:02.014929+00:00
+  lang: []
+  agent:
+  - codex
+  ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.rustfmt.toml:
+  original_sha: 56d331abd13694029c81488026f0f525b2cd8acc4392e64d8d9b5da57a177b6c
+  template_version: 5
+  installed_date: 2026-11-06T11:37:46.197205+00:00
+  lang:
+  - rust
+  agent: []
+  ref_count: 1
+  category: language
   origin: slopctl-starter
 .claude/commands/init-session.md:
   original_sha: 0d2fd81c4fbae776c4b4f050bd0394e913796c6e597297487ca34d8e78ec5d7d
@@ -45,14 +122,26 @@ UPDATES.md:
   ref_count: 1
   category: agent
   origin: slopctl-starter
-.claude/skills/rust-coding-conventions/SKILL.md:
-  original_sha: 35c301f0d83f09e5259b500e910c858dc4a5f687d433476a0e7b53f9935a31c1
+.agents/skills/rust-coding-conventions/SKILL.md:
+  original_sha: 8771100f70d97593c48132d6e0377ddfae42114ef7950936c9594a1cf2152f4f
   template_version: 5
-  installed_date: 2026-11-06T11:37:46.197850+00:00
+  installed_date: 2026-11-06T12:33:16.528365+00:00
   lang:
   - rust
   agent: []
   ref_count: 1
+  category: skill
+  origin: slopctl-starter
+.claude/skills/git-workflow/SKILL.md:
+  original_sha: e77221a6957de986cdd456c69f80d4009ac8bf5e118a3e926c47260746ae92be
+  template_version: 5
+  installed_date: 2026-11-06T11:53:02.014933+00:00
+  lang:
+  - rust
+  agent:
+  - claude
+  - codex
+  ref_count: 3
   category: skill
   origin: slopctl-starter
 .editorconfig:
@@ -65,65 +154,12 @@ UPDATES.md:
   ref_count: 1
   category: language
   origin: slopctl-starter
-.claude/skills/recent-updates/SKILL.md:
-  original_sha: 27fbb14192738a4e76042bf7322b4b529f4996354fa427700624deccd3ef6dc9
+UPDATES.md:
+  original_sha: ff56fd563cb60b9073230b3b0721e5687c98fd7888129b47f2bbc557e9c9c940
   template_version: 5
-  installed_date: 2026-11-06T11:37:46.198910+00:00
-  lang:
-  - rust
-  agent:
-  - claude
-  ref_count: 2
-  category: skill
-  origin: slopctl-starter
-.claude/skills/git-workflow/SKILL.md:
-  original_sha: e77221a6957de986cdd456c69f80d4009ac8bf5e118a3e926c47260746ae92be
-  template_version: 5
-  installed_date: 2026-11-06T11:37:46.198570+00:00
-  lang:
-  - rust
-  agent:
-  - claude
-  ref_count: 2
-  category: skill
-  origin: slopctl-starter
-.claude/skills/rust-build-commands/SKILL.md:
-  original_sha: 0f9f73b10a919afc81f5dfe6b782ee28bd802583eada5a9b7a5b1b7c1391449d
-  template_version: 5
-  installed_date: 2026-11-06T11:37:46.198373+00:00
-  lang:
-  - rust
-  agent: []
-  ref_count: 1
-  category: skill
-  origin: slopctl-starter
-.claude/skills/semantic-versioning/SKILL.md:
-  original_sha: d313d5c1a851aaf9b8cebc250e280cbe37bc70fdb06d95f74de6b60eafdf5f4d
-  template_version: 5
-  installed_date: 2026-11-06T11:37:46.198745+00:00
-  lang:
-  - rust
-  agent:
-  - claude
-  ref_count: 2
-  category: skill
-  origin: slopctl-starter
-.agents/skills/recent-updates/SKILL.md:
-  original_sha: 27fbb14192738a4e76042bf7322b4b529f4996354fa427700624deccd3ef6dc9
-  template_version: 5
-  installed_date: 2026-11-06T11:36:37.718024+00:00
+  installed_date: 2026-11-06T11:36:37.719042+00:00
   lang: []
   agent: []
   ref_count: 0
-  category: skill
-  origin: slopctl-starter
-.rustfmt.toml:
-  original_sha: 56d331abd13694029c81488026f0f525b2cd8acc4392e64d8d9b5da57a177b6c
-  template_version: 5
-  installed_date: 2026-11-06T11:37:46.197205+00:00
-  lang:
-  - rust
-  agent: []
-  ref_count: 1
-  category: language
+  category: integration
   origin: slopctl-starter
