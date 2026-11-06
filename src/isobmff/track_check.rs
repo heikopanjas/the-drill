@@ -20,6 +20,37 @@ pub fn check_tracks(boxes: &[IsobmffBox], file_len: u64, report: &mut DissectRep
     visit(boxes, "", file_len, report);
 }
 
+/// Checks that the track references of every track in the `moov` boxes of `boxes` name existing tracks
+///
+/// Findings are reported as malformed at the path of the reference box.
+pub fn check_track_references(boxes: &[IsobmffBox], report: &mut DissectReport)
+{
+    for moov in boxes.iter().filter(|top| top.box_type == b"moov")
+    {
+        let traks: Vec<&IsobmffBox> = moov.children.iter().filter(|child| child.box_type == b"trak").collect();
+        let track_ids: Vec<u32> = traks
+            .iter()
+            .filter_map(|trak| {
+                trak.children.iter().find_map(|child| match &child.content
+                {
+                    | Some(IsobmffContent::TrackHeader(tkhd)) => Some(tkhd.track_id),
+                    | _ => None
+                })
+            })
+            .collect();
+        let references = traks.iter().flat_map(|trak| trak.children.iter().filter(|child| child.box_type == b"tref")).flat_map(|tref| tref.children.iter());
+        for reference in references
+        {
+            if let Some(IsobmffContent::TrackReference(tref)) = &reference.content &&
+                let Some(missing) = tref.track_ids.iter().find(|id| track_ids.contains(id) == false)
+            {
+                let path = format!("moov/trak/tref/{}", reference.box_type);
+                report.push(DiagnosticKind::Malformed, &path, reference.offset, format!("'{}' refers to track {}, which does not exist", reference.box_type, missing));
+            }
+        }
+    }
+}
+
 /// Checks every `stbl` box among `boxes` and their descendants
 fn visit(boxes: &[IsobmffBox], parent_path: &str, file_len: u64, report: &mut DissectReport)
 {
@@ -307,6 +338,23 @@ mod tests
             "stbl: sdtp describes 3 samples, but there are 4", "stbl: sbgp 'roll' covers 5 samples, but there are only 4",
             "stbl: sbgp 'roll' refers to group description 2, which does not exist"
         ]);
+    }
+
+    #[test]
+    fn test_track_references_must_name_existing_tracks()
+    {
+        let trak = |id: u32, references: &[u8]| {
+            let tkhd = isobmff_box(b"tkhd", &full_box_payload(0, 3, &crate::test_fixtures::tkhd_fields(id)));
+            isobmff_box(b"trak", &[tkhd, references.to_vec()].concat())
+        };
+        let tref = |target: u32| isobmff_box(b"tref", &isobmff_box(b"chap", &target.to_be_bytes()));
+        let file = |target: u32| [ftyp(), isobmff_box(b"moov", &[trak(1, &tref(target)), trak(2, &[])].concat())].concat();
+        let messages = |bytes: Vec<u8>| -> Vec<String> {
+            let dissection = dissect_source(&mut Cursor::new(bytes), &DissectOptions::ALL).unwrap();
+            dissection.report.diagnostics().iter().map(|d| format!("{}: {}", d.path, d.message)).collect()
+        };
+        assert!(messages(file(2)).is_empty(), "{:?}", messages(file(2)));
+        assert_eq!(messages(file(7)), ["moov/trak/tref/chap: 'chap' refers to track 7, which does not exist"]);
     }
 
     #[test]

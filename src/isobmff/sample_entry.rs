@@ -33,6 +33,9 @@ const QUICKTIME_V2_PREFIX_LEN: usize = 64;
 /// Size of the 3GPP timed text sample entry prefix
 const TIMED_TEXT_PREFIX_LEN: usize = 38;
 
+/// Size of the QuickTime timecode sample entry prefix
+const TIMECODE_PREFIX_LEN: usize = 26;
+
 /// Returns the container kind of the `stsd` child with format `format`, or `None` if its layout is not known
 ///
 /// `handler` is the handler type of the track, if its `hdlr` box was decoded before the sample table; `stsd_version`
@@ -43,25 +46,26 @@ pub fn sample_entry_kind(format: &FourCc, handler: Option<&FourCc>, stsd_version
     {
         | Some(b"vide" | b"auxv" | b"pict") => Some(ContainerKind::VisualSampleEntry),
         | Some(b"soun") => Some(ContainerKind::AudioSampleEntry { stsd_version }),
-        | Some(_) => text_kind(format),
+        | Some(_) => other_kind(format),
         | None => match format.as_bytes()
         {
             | b"avc1" | b"avc2" | b"avc3" | b"avc4" | b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" | b"dva1" | b"dvav" | b"av01" | b"vp08" | b"vp09" | b"mp4v" |
             b"s263" | b"encv" | b"mjp2" | b"jpeg" | b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(ContainerKind::VisualSampleEntry),
             | b"mp4a" | b"enca" | b"ac-3" | b"ec-3" | b"ac-4" | b"Opus" | b"fLaC" | b"alac" | b"samr" | b"sawb" | b"mha1" | b"mhm1" | b"lpcm" | b"sowt" |
             b"twos" | b"ipcm" | b"fpcm" | b"dtsc" | b"dtsh" | b"dtsl" | b"dtse" | b".mp3" | b"mp3 " => Some(ContainerKind::AudioSampleEntry { stsd_version }),
-            | _ => text_kind(format)
+            | _ => other_kind(format)
         }
     }
 }
 
-/// Returns the container kind of the timed text formats with a known layout
-fn text_kind(format: &FourCc) -> Option<ContainerKind>
+/// Returns the container kind of the timed text and timecode formats, whose layout follows from the format
+fn other_kind(format: &FourCc) -> Option<ContainerKind>
 {
     match format.as_bytes()
     {
         | b"tx3g" => Some(ContainerKind::TimedTextSampleEntry),
         | b"wvtt" => Some(ContainerKind::WebVttSampleEntry),
+        | b"tmcd" => Some(ContainerKind::TimecodeSampleEntry),
         | _ => None
     }
 }
@@ -107,6 +111,7 @@ pub enum SampleEntry
     Visual(VisualSampleEntry),
     Audio(AudioSampleEntry),
     TimedText(TimedTextSampleEntry),
+    Timecode(TimecodeSampleEntry),
     /// WebVTT entry: the common fields only, followed by the configuration children
     WebVtt
     {
@@ -152,6 +157,16 @@ impl SampleEntry
         TimedTextSampleEntry::parse(data, problems).map(SampleEntry::TimedText)
     }
 
+    /// Parses the prefix of a QuickTime timecode (`tmcd`) sample entry
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the 26-byte prefix is truncated
+    pub fn parse_timecode(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
+    {
+        TimecodeSampleEntry::parse(data, problems).map(SampleEntry::Timecode)
+    }
+
     /// Parses the common fields of a WebVTT (`wvtt`) sample entry
     ///
     /// # Errors
@@ -182,6 +197,7 @@ impl SampleEntry
             | SampleEntry::Visual(_) => VISUAL_PREFIX_LEN,
             | SampleEntry::Audio(entry) => entry.prefix_len(),
             | SampleEntry::TimedText(_) => TIMED_TEXT_PREFIX_LEN,
+            | SampleEntry::Timecode(entry) => TIMECODE_PREFIX_LEN + entry.padding_len,
             | SampleEntry::WebVtt { .. } | SampleEntry::Other { .. } => HEADER_LEN
         }
     }
@@ -196,6 +212,7 @@ impl fmt::Display for SampleEntry
             | SampleEntry::Visual(entry) => write!(f, "{}", entry),
             | SampleEntry::Audio(entry) => write!(f, "{}", entry),
             | SampleEntry::TimedText(entry) => write!(f, "{}", entry),
+            | SampleEntry::Timecode(entry) => write!(f, "{}", entry),
             | SampleEntry::WebVtt { data_reference_index } => writeln!(f, "Data Reference Index: {}", data_reference_index),
             | SampleEntry::Other { data_reference_index, format_data_len } =>
             {
@@ -538,6 +555,91 @@ impl fmt::Display for TimedTextSampleEntry
     }
 }
 
+/// QuickTime timecode (`tmcd`) sample entry prefix: how the samples of a timecode track count frames
+#[derive(Debug, Clone)]
+pub struct TimecodeSampleEntry
+{
+    pub data_reference_index: u16,
+    pub flags:                u32,
+    pub timescale:            u32,
+    pub frame_duration:       u32,
+    pub frames_per_second:    u8,
+    /// Zero bytes after the fields that are too short for a child box, such as the empty 16-bit source reference size
+    /// that ffmpeg writes
+    pub padding_len:          usize
+}
+
+impl TimecodeSampleEntry
+{
+    /// Flag: the samples hold a counter instead of a time
+    const COUNTER: u32 = 0x8;
+    /// Flag: drop-frame timecode
+    const DROP_FRAME: u32 = 0x1;
+    /// Flag: negative times are allowed
+    const NEGATIVE_TIMES: u32 = 0x4;
+    /// Flag: the timecode wraps at 24 hours
+    const WRAPS_AT_24_HOURS: u32 = 0x2;
+
+    /// Parses the 26-byte timecode prefix; a zero timescale or frame duration is recorded in `problems`
+    ///
+    /// Up to 7 zero bytes after the fields cannot start a child box and are kept as padding of the prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the prefix is truncated
+    pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
+    {
+        let mut reader = ByteReader::new(data);
+        let data_reference_index = read_header(&mut reader, problems)?;
+        reader.skip(4)?; // reserved
+        let mut entry = TimecodeSampleEntry {
+            data_reference_index,
+            flags: reader.u32()?,
+            timescale: reader.u32()?,
+            frame_duration: reader.u32()?,
+            frames_per_second: reader.u8()?,
+            padding_len: 0
+        };
+        reader.skip(1)?; // reserved
+        let rest = reader.bytes(reader.remaining())?;
+        if rest.len() < 8 && rest.iter().all(|&byte| byte == 0)
+        {
+            entry.padding_len = rest.len();
+        }
+        if entry.timescale == 0 || entry.frame_duration == 0
+        {
+            problems.push("timescale and frame duration must not be 0".to_string());
+        }
+        Ok(entry)
+    }
+}
+
+impl fmt::Display for TimecodeSampleEntry
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        let names =
+            [(Self::DROP_FRAME, "drop frame"), (Self::WRAPS_AT_24_HOURS, "24-hour wrap"), (Self::NEGATIVE_TIMES, "negative times"), (Self::COUNTER, "counter")];
+        let flags: Vec<&str> = names.iter().filter(|(flag, _)| self.flags & flag != 0).map(|(_, name)| *name).collect();
+        writeln!(f, "Data Reference Index: {}", self.data_reference_index)?;
+        writeln!(
+            f,
+            "Flags: 0x{:08X}{}",
+            self.flags,
+            if flags.is_empty() == true
+            {
+                String::new()
+            }
+            else
+            {
+                format!(" ({})", flags.join(", "))
+            }
+        )?;
+        writeln!(f, "Timescale: {} units/second, Frame Duration: {} units", self.timescale, self.frame_duration)?;
+        writeln!(f, "Frames per Second: {}", self.frames_per_second)
+    }
+}
+
 #[cfg(test)]
 mod tests
 {
@@ -573,7 +675,7 @@ mod tests
         assert_eq!(sample_entry_kind(&FourCc(*b"mp4a"), Some(&FourCc(*b"meta")), 0), None);
         assert_eq!(sample_entry_kind(&FourCc(*b"hvc1"), None, 0), Some(ContainerKind::VisualSampleEntry));
         assert_eq!(sample_entry_kind(&FourCc(*b"wvtt"), None, 0), Some(ContainerKind::WebVttSampleEntry));
-        assert_eq!(sample_entry_kind(&FourCc(*b"tmcd"), None, 0), None);
+        assert_eq!(sample_entry_kind(&FourCc(*b"rtp "), None, 0), None);
     }
 
     #[test]
@@ -638,6 +740,26 @@ mod tests
 
         SampleEntry::parse_audio(&v2_fields(2), 0, &mut problems).unwrap();
         assert_eq!(problems, ["QuickTime version 2 marker fields do not have their fixed values"]);
+    }
+
+    #[test]
+    fn test_timecode_entry()
+    {
+        let tmcd = [&HEADER[..], &[0; 4], &[0, 0, 0, 0x02], &[0, 0, 0x61, 0xA8], &[0, 0, 0x03, 0xE8], &[24, 0]].concat();
+        let mut problems = Vec::new();
+        let SampleEntry::Timecode(entry) = SampleEntry::parse_timecode(&tmcd, &mut problems).unwrap()
+        else
+        {
+            panic!("timecode entry expected");
+        };
+        assert_eq!((entry.timescale, entry.frame_duration, entry.frames_per_second), (25000, 1000, 24));
+        assert!(entry.to_string().contains("Flags: 0x00000002 (24-hour wrap)"));
+        assert!(problems.is_empty());
+        assert_eq!(sample_entry_kind(&FourCc(*b"tmcd"), Some(&FourCc(*b"tmcd")), 0), Some(ContainerKind::TimecodeSampleEntry));
+        assert!(SampleEntry::parse_timecode(&tmcd[..25], &mut Vec::new()).is_err());
+        // ffmpeg ends the entry with an empty 16-bit source reference size
+        assert_eq!(SampleEntry::parse_timecode(&[&tmcd[..], &[0, 0]].concat(), &mut Vec::new()).unwrap().prefix_len(), 28);
+        assert_eq!(SampleEntry::parse_timecode(&[&tmcd[..], &[0, 0, 0, 12]].concat(), &mut Vec::new()).unwrap().prefix_len(), 26);
     }
 
     #[test]

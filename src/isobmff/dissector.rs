@@ -23,7 +23,7 @@ use crate::{
         item_check::check_items,
         protection_check::check_protection,
         sample_entry::sample_entry_kind,
-        track_check::check_tracks
+        track_check::{check_track_references, check_tracks}
     },
     media_dissector::{MediaDissector, ReadSeek, source_len},
     require
@@ -171,8 +171,8 @@ const IMAGE_DUMP_LIMIT: u64 = 128;
 /// Number of top-level boxes inspected during format detection
 const DETECTION_BOX_LIMIT: usize = 4;
 
-/// Decoder of a leaf payload; it receives the parent box type for layouts that depend on it
-type LeafDecoder = fn(&[u8], Option<&FourCc>, &mut Vec<String>) -> Result<IsobmffContent>;
+/// Decoder of a leaf payload; it receives the box type and the parent box type for layouts that depend on them
+type LeafDecoder = fn(&[u8], &FourCc, Option<&FourCc>, &mut Vec<String>) -> Result<IsobmffContent>;
 
 /// Walks the box tree of one source
 struct Walker<'a>
@@ -342,7 +342,7 @@ impl Walker<'_>
             {
                 let payload = self.read_bytes(payload_offset, size)?;
                 let mut problems = Vec::new();
-                match decode(&payload, scope.parent_type.as_ref(), &mut problems)
+                match decode(&payload, &isobmff_box.box_type, scope.parent_type.as_ref(), &mut problems)
                 {
                     | Ok(content) => isobmff_box.content = Some(content),
                     | Err(error) => self.session.report.push_error(path, isobmff_box.offset, error.context(format!("{}-byte payload", size)))
@@ -480,92 +480,104 @@ impl IsobmffDissector
         // A child of stsd without a known layout is a sample entry of which only the common fields are decoded
         if scope.parent_kind == Some(ContainerKind::SampleDescription)
         {
-            return Some(|data, _, problems| SampleEntry::parse_other(data, problems).map(IsobmffContent::SampleEntry));
+            return Some(|data, _, _, problems| SampleEntry::parse_other(data, problems).map(IsobmffContent::SampleEntry));
         }
+        // Every child of tref is a track reference whose type names the kind of reference
+        if scope.parent_type.is_some_and(|parent| parent == b"tref")
+        {
+            return Some(|data, box_type, _, problems| TrackReferenceTypeBox::parse(*box_type, data, problems).map(IsobmffContent::TrackReference));
+        }
+        let in_user_data = scope.parent_type.is_some_and(|parent| parent == b"udta");
         let in_item = scope.parent_kind == Some(ContainerKind::MetadataItem);
         let in_freeform_item = in_item == true && scope.parent_type.is_some_and(|parent| parent == b"----");
         // The ALAC configuration shares the type code of its sample entry, and QuickTime nests it in a 'wave' box
         let in_audio_entry = matches!(scope.parent_kind, Some(ContainerKind::AudioSampleEntry { .. })) || scope.parent_type.is_some_and(|parent| parent == b"wave");
         let decoder: LeafDecoder = match box_type.as_bytes()
         {
-            | b"avcC" => |data, _, problems| AvcConfigurationBox::parse(data, problems).map(IsobmffContent::AvcConfiguration),
-            | b"hvcC" => |data, _, problems| HevcConfigurationBox::parse(data, problems).map(IsobmffContent::HevcConfiguration),
-            | b"av1C" => |data, _, problems| Av1ConfigurationBox::parse(data, problems).map(IsobmffContent::Av1Configuration),
-            | b"vpcC" => |data, _, problems| VpConfigurationBox::parse(data, problems).map(IsobmffContent::VpConfiguration),
-            | b"esds" => |data, _, problems| ElementaryStreamDescriptorBox::parse(data, problems).map(IsobmffContent::ElementaryStreamDescriptor),
-            | b"dac3" => |data, _, problems| Ac3SpecificBox::parse(data, problems).map(IsobmffContent::Ac3Specific),
-            | b"dec3" => |data, _, problems| Eac3SpecificBox::parse(data, problems).map(IsobmffContent::Eac3Specific),
-            | b"dOps" => |data, _, problems| OpusSpecificBox::parse(data, problems).map(IsobmffContent::OpusSpecific),
-            | b"dfLa" => |data, _, problems| FlacSpecificBox::parse(data, problems).map(IsobmffContent::FlacSpecific),
-            | b"pasp" => |data, _, problems| PixelAspectRatioBox::parse(data, problems).map(IsobmffContent::PixelAspectRatio),
-            | b"clap" => |data, _, problems| CleanApertureBox::parse(data, problems).map(IsobmffContent::CleanAperture),
-            | b"colr" => |data, _, problems| ColourInformationBox::parse(data, problems).map(IsobmffContent::ColourInformation),
-            | b"btrt" => |data, _, problems| BitRateBox::parse(data, problems).map(IsobmffContent::BitRate),
-            | b"mdcv" => |data, _, problems| MasteringDisplayBox::parse(data, problems).map(IsobmffContent::MasteringDisplay),
-            | b"clli" => |data, _, problems| ContentLightLevelBox::parse(data, problems).map(IsobmffContent::ContentLightLevel),
-            | b"alac" if in_audio_entry == true => |data, _, problems| AlacSpecificBox::parse(data, problems).map(IsobmffContent::AlacSpecific),
-            | b"ftyp" | b"styp" => |data, _, problems| FileTypeBox::parse(data, problems).map(IsobmffContent::FileType),
-            | b"mvhd" => |data, _, problems| MovieHeaderBox::parse(data, problems).map(IsobmffContent::MovieHeader),
-            | b"tkhd" => |data, _, problems| TrackHeaderBox::parse(data, problems).map(IsobmffContent::TrackHeader),
-            | b"mdhd" => |data, _, problems| MediaHeaderBox::parse(data, problems).map(IsobmffContent::MediaHeader),
-            | b"hdlr" => |data, _, problems| HandlerBox::parse(data, problems).map(IsobmffContent::Handler),
-            | b"vmhd" => |data, _, problems| VideoMediaHeaderBox::parse(data, problems).map(IsobmffContent::VideoMediaHeader),
-            | b"smhd" => |data, _, problems| SoundMediaHeaderBox::parse(data, problems).map(IsobmffContent::SoundMediaHeader),
-            | b"nmhd" => |data, _, problems| NullMediaHeaderBox::parse(data, problems).map(IsobmffContent::NullMediaHeader),
-            | b"stts" => |data, _, problems| TimeToSampleBox::parse(data, problems).map(IsobmffContent::TimeToSample),
-            | b"ctts" => |data, _, problems| CompositionOffsetBox::parse(data, problems).map(IsobmffContent::CompositionOffset),
-            | b"stsc" => |data, _, problems| SampleToChunkBox::parse(data, problems).map(IsobmffContent::SampleToChunk),
-            | b"stsz" => |data, _, problems| SampleSizeBox::parse(data, problems).map(IsobmffContent::SampleSize),
-            | b"stz2" => |data, _, problems| SampleSizeBox::parse_compact(data, problems).map(IsobmffContent::SampleSize),
-            | b"stco" => |data, _, problems| ChunkOffsetBox::parse(data, problems).map(IsobmffContent::ChunkOffset),
-            | b"co64" => |data, _, problems| ChunkOffsetBox::parse_64(data, problems).map(IsobmffContent::ChunkOffset),
-            | b"stss" => |data, _, problems| SyncSampleBox::parse(data, problems).map(IsobmffContent::SyncSample),
-            | b"elst" => |data, _, problems| EditListBox::parse(data, problems).map(IsobmffContent::EditList),
-            | b"url " => |data, _, problems| UrlEntryBox::parse(data, problems).map(IsobmffContent::UrlEntry),
-            | b"urn " => |data, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
-            | b"chap" => |data, _, problems| ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
-            | b"keys" => |data, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
-            | b"sdtp" => |data, _, problems| SampleDependencyBox::parse(data, problems).map(IsobmffContent::SampleDependency),
-            | b"stdp" => |data, _, problems| DegradationPriorityBox::parse(data, problems).map(IsobmffContent::DegradationPriority),
-            | b"padb" => |data, _, problems| PaddingBitsBox::parse(data, problems).map(IsobmffContent::PaddingBits),
-            | b"stsh" => |data, _, problems| ShadowSyncSampleBox::parse(data, problems).map(IsobmffContent::ShadowSyncSample),
-            | b"subs" => |data, _, problems| SubsampleInfoBox::parse(data, problems).map(IsobmffContent::SubsampleInfo),
-            | b"sbgp" => |data, _, problems| SampleToGroupBox::parse(data, problems).map(IsobmffContent::SampleToGroup),
-            | b"sgpd" => |data, _, problems| SampleGroupDescriptionBox::parse(data, problems).map(IsobmffContent::SampleGroupDescription),
-            | b"pitm" => |data, _, problems| PrimaryItemBox::parse(data, problems).map(IsobmffContent::PrimaryItem),
-            | b"infe" => |data, _, problems| ItemInfoEntryBox::parse(data, problems).map(IsobmffContent::ItemInfoEntry),
-            | b"iloc" => |data, _, problems| ItemLocationBox::parse(data, problems).map(IsobmffContent::ItemLocation),
-            | b"iref" => |data, _, problems| ItemReferenceBox::parse(data, problems).map(IsobmffContent::ItemReference),
-            | b"ipma" => |data, _, problems| ItemPropertyAssociationBox::parse(data, problems).map(IsobmffContent::ItemPropertyAssociation),
-            | b"ispe" => |data, _, problems| ImageSpatialExtentsBox::parse(data, problems).map(IsobmffContent::ImageSpatialExtents),
-            | b"pixi" => |data, _, problems| PixelInformationBox::parse(data, problems).map(IsobmffContent::PixelInformation),
-            | b"irot" => |data, _, problems| ImageTransformBox::parse_rotation(data, problems).map(IsobmffContent::ImageTransform),
-            | b"imir" => |data, _, problems| ImageTransformBox::parse_mirror(data, problems).map(IsobmffContent::ImageTransform),
-            | b"auxC" => |data, _, problems| AuxiliaryTypeBox::parse(data, problems).map(IsobmffContent::AuxiliaryType),
-            | b"xml " => |data, _, problems| XmlBox::parse_text(data, problems).map(IsobmffContent::Xml),
-            | b"bxml" => |data, _, problems| XmlBox::parse_binary(data, problems).map(IsobmffContent::Xml),
-            | b"frma" => |data, _, problems| OriginalFormatBox::parse(data, problems).map(IsobmffContent::OriginalFormat),
-            | b"schm" => |data, _, problems| SchemeTypeBox::parse(data, problems).map(IsobmffContent::SchemeType),
-            | b"tenc" => |data, _, problems| TrackEncryptionBox::parse(data, problems).map(IsobmffContent::TrackEncryption),
-            | b"pssh" => |data, _, problems| ProtectionSystemHeaderBox::parse(data, problems).map(IsobmffContent::ProtectionSystemHeader),
-            | b"senc" => |data, _, problems| SampleEncryptionBox::parse(data, problems).map(IsobmffContent::SampleEncryption),
-            | b"saiz" => |data, _, problems| SampleAuxInfoSizesBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoSizes),
-            | b"saio" => |data, _, problems| SampleAuxInfoOffsetsBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoOffsets),
-            | b"mehd" => |data, _, problems| MovieExtendsHeaderBox::parse(data, problems).map(IsobmffContent::MovieExtendsHeader),
-            | b"trex" => |data, _, problems| TrackExtendsBox::parse(data, problems).map(IsobmffContent::TrackExtends),
-            | b"mfhd" => |data, _, problems| MovieFragmentHeaderBox::parse(data, problems).map(IsobmffContent::MovieFragmentHeader),
-            | b"tfhd" => |data, _, problems| TrackFragmentHeaderBox::parse(data, problems).map(IsobmffContent::TrackFragmentHeader),
-            | b"tfdt" => |data, _, problems| TrackFragmentDecodeTimeBox::parse(data, problems).map(IsobmffContent::TrackFragmentDecodeTime),
-            | b"trun" => |data, _, problems| TrackRunBox::parse(data, problems).map(IsobmffContent::TrackRun),
-            | b"sidx" => |data, _, problems| SegmentIndexBox::parse(data, problems).map(IsobmffContent::SegmentIndex),
-            | b"ssix" => |data, _, problems| SubsegmentIndexBox::parse(data, problems).map(IsobmffContent::SubsegmentIndex),
-            | b"tfra" => |data, _, problems| TrackFragmentRandomAccessBox::parse(data, problems).map(IsobmffContent::TrackFragmentRandomAccess),
-            | b"mfro" => |data, _, problems| MovieFragmentRandomAccessOffsetBox::parse(data, problems).map(IsobmffContent::MovieFragmentRandomAccessOffset),
-            | b"prft" => |data, _, problems| ProducerReferenceTimeBox::parse(data, problems).map(IsobmffContent::ProducerReferenceTime),
-            | b"emsg" => |data, _, problems| EventMessageBox::parse(data, problems).map(IsobmffContent::EventMessage),
-            | b"data" if in_item == true => |data, item_type, problems| ItunesValue::parse(item_type, data, problems).map(IsobmffContent::ItunesValue),
-            | b"mean" if in_freeform_item == true => |data, _, problems| MetadataMeanBox::parse(data, problems).map(IsobmffContent::MetadataMean),
-            | b"name" if in_freeform_item == true => |data, _, problems| MetadataNameBox::parse(data, problems).map(IsobmffContent::MetadataName),
+            | b"avcC" => |data, _, _, problems| AvcConfigurationBox::parse(data, problems).map(IsobmffContent::AvcConfiguration),
+            | b"hvcC" => |data, _, _, problems| HevcConfigurationBox::parse(data, problems).map(IsobmffContent::HevcConfiguration),
+            | b"av1C" => |data, _, _, problems| Av1ConfigurationBox::parse(data, problems).map(IsobmffContent::Av1Configuration),
+            | b"vpcC" => |data, _, _, problems| VpConfigurationBox::parse(data, problems).map(IsobmffContent::VpConfiguration),
+            | b"esds" => |data, _, _, problems| ElementaryStreamDescriptorBox::parse(data, problems).map(IsobmffContent::ElementaryStreamDescriptor),
+            | b"dac3" => |data, _, _, problems| Ac3SpecificBox::parse(data, problems).map(IsobmffContent::Ac3Specific),
+            | b"dec3" => |data, _, _, problems| Eac3SpecificBox::parse(data, problems).map(IsobmffContent::Eac3Specific),
+            | b"dOps" => |data, _, _, problems| OpusSpecificBox::parse(data, problems).map(IsobmffContent::OpusSpecific),
+            | b"dfLa" => |data, _, _, problems| FlacSpecificBox::parse(data, problems).map(IsobmffContent::FlacSpecific),
+            | b"pasp" => |data, _, _, problems| PixelAspectRatioBox::parse(data, problems).map(IsobmffContent::PixelAspectRatio),
+            | b"clap" => |data, _, _, problems| CleanApertureBox::parse(data, problems).map(IsobmffContent::CleanAperture),
+            | b"colr" => |data, _, _, problems| ColourInformationBox::parse(data, problems).map(IsobmffContent::ColourInformation),
+            | b"btrt" => |data, _, _, problems| BitRateBox::parse(data, problems).map(IsobmffContent::BitRate),
+            | b"mdcv" => |data, _, _, problems| MasteringDisplayBox::parse(data, problems).map(IsobmffContent::MasteringDisplay),
+            | b"clli" => |data, _, _, problems| ContentLightLevelBox::parse(data, problems).map(IsobmffContent::ContentLightLevel),
+            | b"alac" if in_audio_entry == true => |data, _, _, problems| AlacSpecificBox::parse(data, problems).map(IsobmffContent::AlacSpecific),
+            | b"ftyp" | b"styp" => |data, _, _, problems| FileTypeBox::parse(data, problems).map(IsobmffContent::FileType),
+            | b"mvhd" => |data, _, _, problems| MovieHeaderBox::parse(data, problems).map(IsobmffContent::MovieHeader),
+            | b"tkhd" => |data, _, _, problems| TrackHeaderBox::parse(data, problems).map(IsobmffContent::TrackHeader),
+            | b"mdhd" => |data, _, _, problems| MediaHeaderBox::parse(data, problems).map(IsobmffContent::MediaHeader),
+            | b"hdlr" => |data, _, _, problems| HandlerBox::parse(data, problems).map(IsobmffContent::Handler),
+            | b"vmhd" => |data, _, _, problems| VideoMediaHeaderBox::parse(data, problems).map(IsobmffContent::VideoMediaHeader),
+            | b"smhd" => |data, _, _, problems| SoundMediaHeaderBox::parse(data, problems).map(IsobmffContent::SoundMediaHeader),
+            | b"nmhd" => |data, _, _, problems| NullMediaHeaderBox::parse(data, problems).map(IsobmffContent::NullMediaHeader),
+            | b"stts" => |data, _, _, problems| TimeToSampleBox::parse(data, problems).map(IsobmffContent::TimeToSample),
+            | b"ctts" => |data, _, _, problems| CompositionOffsetBox::parse(data, problems).map(IsobmffContent::CompositionOffset),
+            | b"stsc" => |data, _, _, problems| SampleToChunkBox::parse(data, problems).map(IsobmffContent::SampleToChunk),
+            | b"stsz" => |data, _, _, problems| SampleSizeBox::parse(data, problems).map(IsobmffContent::SampleSize),
+            | b"stz2" => |data, _, _, problems| SampleSizeBox::parse_compact(data, problems).map(IsobmffContent::SampleSize),
+            | b"stco" => |data, _, _, problems| ChunkOffsetBox::parse(data, problems).map(IsobmffContent::ChunkOffset),
+            | b"co64" => |data, _, _, problems| ChunkOffsetBox::parse_64(data, problems).map(IsobmffContent::ChunkOffset),
+            | b"stss" => |data, _, _, problems| SyncSampleBox::parse(data, problems).map(IsobmffContent::SyncSample),
+            | b"elst" => |data, _, _, problems| EditListBox::parse(data, problems).map(IsobmffContent::EditList),
+            | b"url " => |data, _, _, problems| UrlEntryBox::parse(data, problems).map(IsobmffContent::UrlEntry),
+            | b"urn " => |data, _, _, problems| UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
+            | b"keys" => |data, _, _, problems| KeysBox::parse(data, problems).map(IsobmffContent::Keys),
+            | [0xA9, _, _, _] if in_user_data == true => |data, _, _, problems| QuickTimeTextBox::parse(data, problems).map(IsobmffContent::QuickTimeText),
+            | b"cprt" => |data, _, _, problems| CopyrightBox::parse(data, problems).map(IsobmffContent::Copyright),
+            | b"gmin" => |data, _, _, problems| BaseMediaInfoBox::parse(data, problems).map(IsobmffContent::BaseMediaInfo),
+            | b"tcmi" => |data, _, _, problems| TimecodeMediaInfoBox::parse(data, problems).map(IsobmffContent::TimecodeMediaInfo),
+            | b"clef" | b"prof" | b"enof" => |data, _, _, problems| ApertureDimensionsBox::parse(data, problems).map(IsobmffContent::ApertureDimensions),
+            | b"chan" => |data, _, _, problems| ChannelLayoutBox::parse(data, problems).map(IsobmffContent::ChannelLayout),
+            | b"enda" => |data, _, _, problems| EndiannessBox::parse(data, problems).map(IsobmffContent::Endianness),
+            | b"sdtp" => |data, _, _, problems| SampleDependencyBox::parse(data, problems).map(IsobmffContent::SampleDependency),
+            | b"stdp" => |data, _, _, problems| DegradationPriorityBox::parse(data, problems).map(IsobmffContent::DegradationPriority),
+            | b"padb" => |data, _, _, problems| PaddingBitsBox::parse(data, problems).map(IsobmffContent::PaddingBits),
+            | b"stsh" => |data, _, _, problems| ShadowSyncSampleBox::parse(data, problems).map(IsobmffContent::ShadowSyncSample),
+            | b"subs" => |data, _, _, problems| SubsampleInfoBox::parse(data, problems).map(IsobmffContent::SubsampleInfo),
+            | b"sbgp" => |data, _, _, problems| SampleToGroupBox::parse(data, problems).map(IsobmffContent::SampleToGroup),
+            | b"sgpd" => |data, _, _, problems| SampleGroupDescriptionBox::parse(data, problems).map(IsobmffContent::SampleGroupDescription),
+            | b"pitm" => |data, _, _, problems| PrimaryItemBox::parse(data, problems).map(IsobmffContent::PrimaryItem),
+            | b"infe" => |data, _, _, problems| ItemInfoEntryBox::parse(data, problems).map(IsobmffContent::ItemInfoEntry),
+            | b"iloc" => |data, _, _, problems| ItemLocationBox::parse(data, problems).map(IsobmffContent::ItemLocation),
+            | b"iref" => |data, _, _, problems| ItemReferenceBox::parse(data, problems).map(IsobmffContent::ItemReference),
+            | b"ipma" => |data, _, _, problems| ItemPropertyAssociationBox::parse(data, problems).map(IsobmffContent::ItemPropertyAssociation),
+            | b"ispe" => |data, _, _, problems| ImageSpatialExtentsBox::parse(data, problems).map(IsobmffContent::ImageSpatialExtents),
+            | b"pixi" => |data, _, _, problems| PixelInformationBox::parse(data, problems).map(IsobmffContent::PixelInformation),
+            | b"irot" => |data, _, _, problems| ImageTransformBox::parse_rotation(data, problems).map(IsobmffContent::ImageTransform),
+            | b"imir" => |data, _, _, problems| ImageTransformBox::parse_mirror(data, problems).map(IsobmffContent::ImageTransform),
+            | b"auxC" => |data, _, _, problems| AuxiliaryTypeBox::parse(data, problems).map(IsobmffContent::AuxiliaryType),
+            | b"xml " => |data, _, _, problems| XmlBox::parse_text(data, problems).map(IsobmffContent::Xml),
+            | b"bxml" => |data, _, _, problems| XmlBox::parse_binary(data, problems).map(IsobmffContent::Xml),
+            | b"frma" => |data, _, _, problems| OriginalFormatBox::parse(data, problems).map(IsobmffContent::OriginalFormat),
+            | b"schm" => |data, _, _, problems| SchemeTypeBox::parse(data, problems).map(IsobmffContent::SchemeType),
+            | b"tenc" => |data, _, _, problems| TrackEncryptionBox::parse(data, problems).map(IsobmffContent::TrackEncryption),
+            | b"pssh" => |data, _, _, problems| ProtectionSystemHeaderBox::parse(data, problems).map(IsobmffContent::ProtectionSystemHeader),
+            | b"senc" => |data, _, _, problems| SampleEncryptionBox::parse(data, problems).map(IsobmffContent::SampleEncryption),
+            | b"saiz" => |data, _, _, problems| SampleAuxInfoSizesBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoSizes),
+            | b"saio" => |data, _, _, problems| SampleAuxInfoOffsetsBox::parse(data, problems).map(IsobmffContent::SampleAuxInfoOffsets),
+            | b"mehd" => |data, _, _, problems| MovieExtendsHeaderBox::parse(data, problems).map(IsobmffContent::MovieExtendsHeader),
+            | b"trex" => |data, _, _, problems| TrackExtendsBox::parse(data, problems).map(IsobmffContent::TrackExtends),
+            | b"mfhd" => |data, _, _, problems| MovieFragmentHeaderBox::parse(data, problems).map(IsobmffContent::MovieFragmentHeader),
+            | b"tfhd" => |data, _, _, problems| TrackFragmentHeaderBox::parse(data, problems).map(IsobmffContent::TrackFragmentHeader),
+            | b"tfdt" => |data, _, _, problems| TrackFragmentDecodeTimeBox::parse(data, problems).map(IsobmffContent::TrackFragmentDecodeTime),
+            | b"trun" => |data, _, _, problems| TrackRunBox::parse(data, problems).map(IsobmffContent::TrackRun),
+            | b"sidx" => |data, _, _, problems| SegmentIndexBox::parse(data, problems).map(IsobmffContent::SegmentIndex),
+            | b"ssix" => |data, _, _, problems| SubsegmentIndexBox::parse(data, problems).map(IsobmffContent::SubsegmentIndex),
+            | b"tfra" => |data, _, _, problems| TrackFragmentRandomAccessBox::parse(data, problems).map(IsobmffContent::TrackFragmentRandomAccess),
+            | b"mfro" => |data, _, _, problems| MovieFragmentRandomAccessOffsetBox::parse(data, problems).map(IsobmffContent::MovieFragmentRandomAccessOffset),
+            | b"prft" => |data, _, _, problems| ProducerReferenceTimeBox::parse(data, problems).map(IsobmffContent::ProducerReferenceTime),
+            | b"emsg" => |data, _, _, problems| EventMessageBox::parse(data, problems).map(IsobmffContent::EventMessage),
+            | b"data" if in_item == true => |data, _, item_type, problems| ItunesValue::parse(item_type, data, problems).map(IsobmffContent::ItunesValue),
+            | b"mean" if in_freeform_item == true => |data, _, _, problems| MetadataMeanBox::parse(data, problems).map(IsobmffContent::MetadataMean),
+            | b"name" if in_freeform_item == true => |data, _, _, problems| MetadataNameBox::parse(data, problems).map(IsobmffContent::MetadataName),
             | _ => return None
         };
         Some(decoder)
@@ -698,6 +710,7 @@ impl MediaDissector for IsobmffDissector
         let mut boxes = Self::walk(source, file_size, options.show_dump, session).context("Failed to read ISOBMFF boxes")?;
         check_protection(&mut boxes, source, session).context("Failed to read sample encryption records")?;
         check_tracks(&boxes, file_size, &mut session.report);
+        check_track_references(&boxes, &mut session.report);
         check_fragments(&boxes, file_size, &mut session.report);
         check_items(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
@@ -1019,7 +1032,7 @@ mod tests
     #[test]
     fn test_sample_entries_without_known_layout_keep_common_fields()
     {
-        let (boxes, session) = walk(&media_with_entries(b"tmcd", 0, &[isobmff_box(b"tmcd", &[0, 0, 0, 0, 0, 0, 0, 1, 9, 9])]));
+        let (boxes, session) = walk(&media_with_entries(b"hint", 0, &[isobmff_box(b"rtp ", &[0, 0, 0, 0, 0, 0, 0, 1, 9, 9])]));
         let entries = sample_entries(&boxes);
         assert!(entries[0].is_container == false);
         assert!(matches!(entries[0].content, Some(IsobmffContent::SampleEntry(SampleEntry::Other { data_reference_index: 1, format_data_len: 2 }))));
@@ -1186,6 +1199,7 @@ mod tests
         assert!(item.is_container == false);
         assert!(item.children.is_empty());
         assert_eq!(item.data.len(), 9);
+        assert!(matches!(&item.content, Some(IsobmffContent::QuickTimeText(text)) if text.texts[0].text.as_deref() == Some("Title")));
         assert!(session.report.diagnostics().is_empty());
     }
 
@@ -1240,7 +1254,13 @@ mod tests
             ("url located", isobmff_box(b"url ", &full_box_payload(0, 0, b"file.mp4\0")), true, vec![]),
             ("url unterminated", isobmff_box(b"url ", &full_box_payload(0, 0, b"file.mp4")), true, vec![Malformed]),
             ("urn version 1", isobmff_box(b"urn ", &full_box_payload(1, 0, b"n\0")), false, vec![Unsupported]),
-            ("chap partial id", isobmff_box(b"chap", &[0, 0, 0, 2, 0]), true, vec![Malformed]),
+            ("chap partial id", isobmff_box(b"tref", &isobmff_box(b"chap", &[0, 0, 0, 2, 0])), true, vec![Malformed]),
+            ("udta text overrun", isobmff_box(b"udta", &isobmff_box(b"\xA9nam", &[0, 9, 0x55, 0xC4, b'x'])), false, vec![Malformed]),
+            ("cprt version 1", isobmff_box(b"cprt", &full_box_payload(1, 0, &[0, 0])), false, vec![Unsupported]),
+            ("gmin truncated", isobmff_box(b"gmin", &full_box_payload(0, 0, &[0; 10])), false, vec![Malformed]),
+            ("clef trailing", isobmff_box(b"clef", &full_box_payload(0, 0, &[0; 9])), true, vec![Malformed]),
+            ("chan truncated", isobmff_box(b"chan", &full_box_payload(0, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])), false, vec![Malformed]),
+            ("enda invalid", isobmff_box(b"enda", &[0, 7]), true, vec![Malformed]),
             ("mean invalid utf-8", freeform(isobmff_box(b"mean", &full_box_payload(0, 0, b"\xFF"))), true, vec![Malformed]),
             ("name version 1", freeform(isobmff_box(b"name", &full_box_payload(1, 0, b"KEY"))), false, vec![Unsupported]),
             ("dref version 1", isobmff_box(b"dref", &full_box_payload(1, 0, &[0; 4])), false, vec![Unsupported]),

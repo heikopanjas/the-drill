@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.14.0, track references and quicktime structures, 17:55 CET)
+
+- every child of tref is decoded as a track reference type box instead of only chap, and the referenced track ids must exist in the movie; leaf decoders now also receive their own box type
+- added decoders for quicktime udta text atoms (language lists, utf-8 for packed iso codes and mac os roman for roman-script mac language codes, with the table generated from python's mac_roman codec), cprt, gmin, tcmi, clef, prof, enof, chan and enda, and the tmcd timecode sample entry; gmhd and tapt are containers
+- a timecode entry may end with up to 7 zero bytes, such as the empty 16-bit source reference size ffmpeg writes, which are kept as padding instead of a truncated child box
+- rationale: step 14 family h of the review fix plan, which completes step 14; uuid-specific formats stay opaque until there is demand
+- version bump: 3.13.0 to 3.14.0 (MINOR - new decoded output and checks)
+
 ### 2026-11-06 (v3.13.0, advanced sample tables and sample groups, 17:47 CET)
 
 - added typed decoders for sdtp, stdp and padb (whose sample count follows from their size), stsh, subs, sbgp and sgpd; roll, prol, rap, sync, tele and seig group descriptions are decoded, and version 0 or 2 descriptions of other types stay opaque because their length is not stored

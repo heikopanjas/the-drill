@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 families E (v3.11.0), F (v3.12.0) and G (v3.13.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0), 08 (v3.5.0), 09 (v3.6.0), 10 (v3.7.0) and 11 (v3.8.0) done; phase D: steps 12 (v3.9.0) and 13 (v3.10.0) done, step 14 (families E v3.11.0, F v3.12.0, G v3.13.0, H v3.14.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -823,7 +823,7 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   **13 — Sample entries/configuration (F16, coverage D).** Implement base
   visual/audio layouts before codec-specific children. Acceptance: nested config
   boxes are reachable and validated under correct parents. Depends on 05/08.
-- [ ] **14 — Protected/item/advanced formats (coverage E–H).** Family E done in
+- [x] **14 — Protected/item/advanced formats (coverage E–H).** Family E done in
   3.11.0: `frma`, `schm` (with URI), `tenc` v0/v1 (pattern, constant IV),
   `pssh` v0/v1, `senc`, `saiz` and `saio` v0/v1. Protected `encv`/`enca`
   entries use the visual/audio layout of their track. `senc` records are
@@ -857,8 +857,17 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   check these counts against `stsz` or the `trun` samples and resolve `sbgp`
   indexes against their own `sgpd` (fragment-local above 0x10000) or the
   track's. Compared with ffprobe on ffmpeg files (`sdtp` of AV1 and HEVC,
-  `roll` groups of AAC and Opus). Family H remains. Original step text
-  follows.
+  `roll` groups of AAC and Opus). Family H done in 3.14.0: every child of
+  `tref` is decoded as a track reference type box (`chap`, `hint`, `cdsc`,
+  `tmcd`, `subt`, ...) and checked against the movie's track IDs; QuickTime
+  `udta` text atoms with their language list (UTF-8 for packed ISO codes,
+  Mac OS Roman for Roman-script Mac language codes, other Mac scripts left
+  undecoded), ISO `cprt`, `gmhd`/`gmin`, the timecode track (`tmcd` sample
+  entry, `tcmi`), `tapt` (`clef`, `prof`, `enof`), `chan` and `enda`.
+  Checked against an ffmpeg MOV with a timecode track and metadata, whose
+  timecode entry ends with an empty 16-bit source reference size that is
+  now kept as padding. UUID-specific formats remain opaque: no demand has
+  been confirmed. Original step text follows.
   **14 — Protected/item/advanced formats (coverage E–H).** Choose one family
   per work session, specify exact version support, and leave unrelated payloads
   explicitly opaque. Acceptance: family-specific fixtures and reference resolution

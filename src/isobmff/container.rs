@@ -41,7 +41,9 @@ pub enum ContainerKind
     /// 3GPP timed text (`tx3g`) sample entry: display settings and default style, then a font table
     TimedTextSampleEntry,
     /// WebVTT (`wvtt`) sample entry: the common fields, then configuration boxes
-    WebVttSampleEntry
+    WebVttSampleEntry,
+    /// QuickTime timecode (`tmcd`) sample entry: the timecode format, then an optional `name` box
+    TimecodeSampleEntry
 }
 
 /// Decoded prefix of a container
@@ -76,7 +78,9 @@ impl ContainerKind
         match box_type.as_bytes()
         {
             | b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"mvex" | b"moof" | b"traf" | b"mfra" | b"sinf" | b"rinf" | b"udta" |
-            b"tref" | b"ilst" | b"trgr" | b"grpl" | b"schi" | b"wave" | b"iprp" | b"ipco" => Some(ContainerKind::Plain),
+            b"tref" | b"ilst" | b"trgr" | b"grpl" | b"schi" | b"wave" | b"iprp" | b"ipco" | b"gmhd" | b"tapt" => Some(ContainerKind::Plain),
+            // In a QuickTime base media header, tmcd holds the timecode media information
+            | b"tmcd" if parent_type.is_some_and(|parent| *parent == b"gmhd") => Some(ContainerKind::Plain),
             | b"iinf" => Some(ContainerKind::ItemInfo),
             | b"stsd" => Some(ContainerKind::SampleDescription),
             | b"dref" => Some(ContainerKind::DataReference),
@@ -143,7 +147,8 @@ impl ContainerKind
             | ContainerKind::VisualSampleEntry => Self::sample_entry(SampleEntry::parse_visual(payload, problems)?),
             | ContainerKind::AudioSampleEntry { stsd_version } => Self::sample_entry(SampleEntry::parse_audio(payload, stsd_version, problems)?),
             | ContainerKind::TimedTextSampleEntry => Self::sample_entry(SampleEntry::parse_timed_text(payload, problems)?),
-            | ContainerKind::WebVttSampleEntry => Self::sample_entry(SampleEntry::parse_webvtt(payload, problems)?)
+            | ContainerKind::WebVttSampleEntry => Self::sample_entry(SampleEntry::parse_webvtt(payload, problems)?),
+            | ContainerKind::TimecodeSampleEntry => Self::sample_entry(SampleEntry::parse_timecode(payload, problems)?)
         };
         Ok(prefix)
     }
