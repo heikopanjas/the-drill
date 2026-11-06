@@ -13,11 +13,12 @@ use crate::{
     diagnostic::{DiagnosticKind, DissectSession},
     dissection::DissectedFormat,
     isobmff::{
-        r#box::IsobmffBox,
+        r#box::{IsobmffBox, child_path},
         container::{ContainerKind, MAX_PREFIX_LEN},
         content::*,
         fourcc::FourCc,
-        itunes_metadata::ItunesMetadata
+        itunes_metadata::ItunesMetadata,
+        track_check::check_tracks
     },
     media_dissector::{MediaDissector, ReadSeek, source_len},
     require
@@ -57,7 +58,7 @@ impl IsobmffBox
     fn fmt_with_indent_and_options(&self, f: &mut fmt::Formatter<'_>, indent: usize, verbose: bool, show_dump: bool) -> fmt::Result
     {
         // Skip certain technical boxes unless verbose mode is enabled
-        if verbose == false && matches!(self.box_type.as_bytes(), b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stco" | b"co64" | b"ctts")
+        if verbose == false && matches!(self.box_type.as_bytes(), b"mdat" | b"free" | b"stts" | b"stsc" | b"stsz" | b"stz2" | b"stco" | b"co64" | b"ctts" | b"stss")
         {
             return Ok(());
         }
@@ -184,7 +185,7 @@ impl IsobmffDissector
             let available = end_offset - current_offset;
             let header_bytes = Self::read_bytes(file, current_offset, available.min(MAX_HEADER_SIZE))?;
             let type_label = header_bytes.get(4..8).map_or_else(|| "?".to_string(), |bytes| FourCc([bytes[0], bytes[1], bytes[2], bytes[3]]).to_string());
-            let box_path = Self::child_path(scope.path, &type_label);
+            let box_path = child_path(scope.path, &type_label);
 
             let header = match Self::parse_box_header(&header_bytes, available)
             {
@@ -302,19 +303,6 @@ impl IsobmffDissector
         Ok(())
     }
 
-    /// Returns the diagnostic path of a child box
-    fn child_path(parent_path: &str, box_type: &str) -> String
-    {
-        if parent_path.is_empty() == true
-        {
-            box_type.to_string()
-        }
-        else
-        {
-            format!("{}/{}", parent_path, box_type)
-        }
-    }
-
     /// Reads `len` bytes at `offset`
     ///
     /// # Errors
@@ -392,12 +380,15 @@ impl IsobmffDissector
             | b"smhd" => SoundMediaHeaderBox::parse(data, problems).map(IsobmffContent::SoundMediaHeader),
             | b"nmhd" => NullMediaHeaderBox::parse(data, problems).map(IsobmffContent::NullMediaHeader),
             | b"stsd" => SampleDescriptionBox::parse(data).map(IsobmffContent::SampleDescription),
-            | b"stts" => TimeToSampleBox::parse(data).map(IsobmffContent::TimeToSample),
-            | b"stsc" => SampleToChunkBox::parse(data).map(IsobmffContent::SampleToChunk),
-            | b"stsz" => SampleSizeBox::parse(data).map(IsobmffContent::SampleSize),
-            | b"stco" => ChunkOffsetBox::parse(data).map(IsobmffContent::ChunkOffset),
-            | b"co64" => ChunkOffset64Box::parse(data).map(IsobmffContent::ChunkOffset64),
-            | b"elst" => EditListBox::parse(data).map(IsobmffContent::EditList),
+            | b"stts" => TimeToSampleBox::parse(data, problems).map(IsobmffContent::TimeToSample),
+            | b"ctts" => CompositionOffsetBox::parse(data, problems).map(IsobmffContent::CompositionOffset),
+            | b"stsc" => SampleToChunkBox::parse(data, problems).map(IsobmffContent::SampleToChunk),
+            | b"stsz" => SampleSizeBox::parse(data, problems).map(IsobmffContent::SampleSize),
+            | b"stz2" => SampleSizeBox::parse_compact(data, problems).map(IsobmffContent::SampleSize),
+            | b"stco" => ChunkOffsetBox::parse(data, problems).map(IsobmffContent::ChunkOffset),
+            | b"co64" => ChunkOffsetBox::parse_64(data, problems).map(IsobmffContent::ChunkOffset),
+            | b"stss" => SyncSampleBox::parse(data, problems).map(IsobmffContent::SyncSample),
+            | b"elst" => EditListBox::parse(data, problems).map(IsobmffContent::EditList),
             | b"url " => UrlEntryBox::parse(data, problems).map(IsobmffContent::UrlEntry),
             | b"urn " => UrnEntryBox::parse(data, problems).map(IsobmffContent::UrnEntry),
             | b"chap" => ChapterBox::parse(data, problems).map(IsobmffContent::Chapter),
@@ -489,6 +480,7 @@ impl MediaDissector for IsobmffDissector
     {
         let file_size = source_len(source)?;
         let boxes = Self::parse_boxes(source, 0, file_size, Scope::TOP_LEVEL, session).context("Failed to read ISOBMFF boxes")?;
+        check_tracks(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
     }
 

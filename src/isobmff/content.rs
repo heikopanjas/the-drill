@@ -1,8 +1,9 @@
 use std::fmt;
 
 // Re-export box types from individual modules
-pub use crate::isobmff::boxes::chapter::ChapterBox;
 pub use crate::isobmff::boxes::{
+    chapter::ChapterBox,
+    chunk_offset::ChunkOffsetBox,
     data_reference::{DataReferenceBox, UrlEntryBox, UrnEntryBox},
     edit_list::EditListBox,
     file_type::FileTypeBox,
@@ -13,7 +14,11 @@ pub use crate::isobmff::boxes::{
     meta::MetaBox,
     metadata_keys::{MetadataMeanBox, MetadataNameBox},
     movie_header::MovieHeaderBox,
-    sample_table::{ChunkOffset64Box, ChunkOffsetBox, SampleDescriptionBox, SampleSizeBox, SampleToChunkBox, TimeToSampleBox},
+    sample_description::SampleDescriptionBox,
+    sample_size::SampleSizeBox,
+    sample_to_chunk::SampleToChunkBox,
+    sync_sample::SyncSampleBox,
+    time_to_sample::{CompositionOffsetBox, TimeToSampleBox},
     track_header::TrackHeaderBox
 };
 
@@ -34,10 +39,11 @@ pub enum IsobmffContent
     Meta(MetaBox),
     SampleDescription(SampleDescriptionBox),
     TimeToSample(TimeToSampleBox),
+    CompositionOffset(CompositionOffsetBox),
     SampleToChunk(SampleToChunkBox),
     SampleSize(SampleSizeBox),
     ChunkOffset(ChunkOffsetBox),
-    ChunkOffset64(ChunkOffset64Box),
+    SyncSample(SyncSampleBox),
     EditList(EditListBox),
     UrlEntry(UrlEntryBox),
     UrnEntry(UrnEntryBox),
@@ -65,10 +71,11 @@ impl fmt::Display for IsobmffContent
             | IsobmffContent::Meta(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::SampleDescription(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::TimeToSample(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::CompositionOffset(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::SampleToChunk(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::SampleSize(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::ChunkOffset(box_data) => write!(f, "{}", box_data),
-            | IsobmffContent::ChunkOffset64(box_data) => write!(f, "{}", box_data),
+            | IsobmffContent::SyncSample(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::EditList(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::UrlEntry(box_data) => write!(f, "{}", box_data),
             | IsobmffContent::UrnEntry(box_data) => write!(f, "{}", box_data),

@@ -12,11 +12,14 @@ pub mod dissector;
 pub mod fields;
 pub mod fourcc;
 pub mod itunes_metadata;
+pub mod table;
+pub mod track_check;
 
 // Box type implementations
 pub mod boxes
 {
     pub mod chapter;
+    pub mod chunk_offset;
     pub mod data_reference;
     pub mod edit_list;
     pub mod file_type;
@@ -27,7 +30,11 @@ pub mod boxes
     pub mod meta;
     pub mod metadata_keys;
     pub mod movie_header;
-    pub mod sample_table;
+    pub mod sample_description;
+    pub mod sample_size;
+    pub mod sample_to_chunk;
+    pub mod sync_sample;
+    pub mod time_to_sample;
     pub mod track_header;
 }
 

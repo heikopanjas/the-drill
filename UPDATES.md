@@ -4,6 +4,15 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-11-06 (v3.5.0, sample and edit table decoding, 19:55 CET)
+
+- fixed f11: stts, stsc, stsz, stco, co64 and elst decode every record instead of only the entry count; a declared count that does not fit the payload is malformed instead of silently accepted
+- added ctts (signed offsets in version 1), stss and stz2 (4, 8 and 16-bit compact sizes); elst supports version 1 with signed 64-bit media times
+- added a track consistency pass (src/isobmff/track_check.rs) for sample counts, the chunk mapping, description indexes and chunk offsets beyond the file
+- tables show totals and the first 10 entries; split sample_table.rs into one file per box family with shared table helpers (src/isobmff/table.rs)
+- rationale: the tables are the basis for any timing or offset analysis and must be complete and checked
+- version bump: 3.4.0 to 3.5.0 (MINOR - new boxes, decoded records and consistency diagnostics)
+
 ### 2026-11-06 (v3.4.0, validated header and string decoders, 19:25 CET)
 
 - fixed f12: isobmff header decoders check their complete layout per version (mvhd now needs its full 100/112 bytes and shows matrix and next track id), and unknown versions are reported as unsupported instead of being read as version 0

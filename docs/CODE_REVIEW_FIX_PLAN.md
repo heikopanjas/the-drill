@@ -1,7 +1,7 @@
 # Code review and step-by-step fix plan
 
 Reviewed: 2026-11-06. Baseline: package version 3.0.0, current local worktree.
-Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0) and 07 (v3.4.0) done; remaining items pending.
+Status: review complete; phase A done: steps 00, 01 (v3.0.1), 10a (v3.0.2), 10b (v3.0.3) and 02 (v3.0.4); phase B done: steps 03 (v3.0.5), 16a and 04 (v3.1.0); phase C: steps 05 (v3.2.0), 06 (v3.3.0), 07 (v3.4.0) and 08 (v3.5.0) done; remaining items pending.
 Plan revised: 2026-11-06 against the latest rust-coding-conventions skill,
 including its restored 167-column formatting and function-signature width.
 The build/test/probe results below are the original review baseline; they were
@@ -714,7 +714,18 @@ manually run `cargo-fuzz` crate in `fuzz/`.
   decoder layouts and supported versions/flags; fix sentinel/timing/language and
   context-sensitive strings. Acceptance: each matrix row has valid, boundary and
   malformed tests, with errors exposed through the real dispatcher. Depends on 05.
-- [ ] **08 — Sample/edit tables (F11, coverage A).** Decode and validate current
+- [x] **08 — Sample/edit tables (F11, coverage A).** Done in 3.5.0: stts,
+  ctts (v0 unsigned, v1 signed), stsc, stsz, stz2 (4/8/16-bit), stco, co64,
+  stss and elst (v0/v1, signed media time, rate) decode every record after
+  checking `count x record size` against the payload, report trailing bytes,
+  ordering and index problems, and display totals plus the first 10 entries.
+  `track_check.rs` compares sample counts (stts/ctts/stss against stsz),
+  the stsc chunk mapping against the chunk offsets, stsc description indexes
+  against stsd, and chunk offsets against the file length. sample_table.rs
+  was split into one file per box family; stco/co64 and stsz/stz2 share
+  one type each. Tables above the 1 MiB leaf limit are still not read
+  (step 09). Original step text follows.
+  **08 — Sample/edit tables (F11, coverage A).** Decode and validate current
   records, then ctts/stss/stz2; introduce a separate track-consistency pass.
   Acceptance: v0/v1, constant/variable size, record totals, signed edits and chunk
   bounds are covered. Depends on 07; split by box into small changes.

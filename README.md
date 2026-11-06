@@ -18,7 +18,9 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 - **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
 - **Descriptions for 221 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
 - **Validated decoders**: every decoder checks its complete layout for its version (for example 100 or 112 bytes for `mvhd`), reports unknown versions as unsupported, and reports defects that still allow decoding, such as a zero timescale or track ID, an invalid language code, an unterminated or non-UTF-8 string, or a partial brand or track ID, as malformed while showing the decoded fields
-- **Typed decoders for 22 box types**: ftyp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, stsc, stsz, stco, co64, elst, chap, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
+- **Typed decoders for 26 box types**: ftyp, styp, mvhd, tkhd, mdhd, hdlr, vmhd, smhd, nmhd, dref, url, urn, stsd, stts, ctts, stsc, stsz, stz2, stco, co64, stss, elst, chap, iTunes `data` values, and `mean`/`name` inside freeform `----` items; plus the `ipro` and `meta` headers before their children
+- **Sample and edit tables**: every record is decoded and shown as totals plus the first 10 entries; `ctts` offsets are signed in version 1, `stz2` sizes are unpacked from 4, 8 or 16-bit fields, and `elst` media times are signed with -1 shown as an empty edit
+- **Track consistency checks**: after the walk, each sample table set is checked for matching sample counts across `stts`, `stsz`/`stz2` and `ctts`, a chunk mapping in `stsc` that matches the chunk offsets, sync samples and description indexes in range, and chunk offsets inside the file
 - **Context-aware containers**: `meta` is read in both the ISO (FullBox) and QuickTime layouts; children of `ilst` are metadata items whatever their type code, while the same codes elsewhere (such as `©nam` user data in `udta`) are leaf boxes; `dref` and `ipro` entry counts are checked against their children
 - **Exact box types**: binary type codes are shown escaped (`\x00\x00\x00\x01`), and `uuid` boxes show their 16-byte user type
 - **Structural format detection**: the first top-level boxes are walked, and the file is ISOBMFF when an `ftyp`, `styp`, `moov`, `moof` or `sidx` box appears after at most `free`, `skip`, `wide`, `mdat` or `uuid` boxes, whatever the brand. This covers files with a leading `free` box, any brand (such as `avif`), fragment segments and older MOV files without `ftyp`
@@ -43,7 +45,7 @@ A November 2026 code review recorded the known gaps and the plan to close them i
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
 - ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
-- `stts`, `stsc`, `stco`, `co64` and `elst` show only their entry counts; sample entries, fragments, encryption and item metadata are shown as opaque data
+- Sample tables larger than 1 MiB are not read, so very long tracks show those tables without decoded records; sample entries, fragments, encryption and item metadata are shown as opaque data
 - Only the first iTunes `data` value of an item is decoded, and numeric item keys are not resolved through a `keys` box
 - ID3v2 frame-level flags (unsynchronisation, compression, encryption, grouping, data length indicator) are not applied, and an unknown frame ID ends embedded frame parsing
 
@@ -124,7 +126,7 @@ Options:
   --header          Show only header information (ID3v2 header or ISOBMFF ftyp box)
   --data            Show only data structures (ID3v2 frames or ISOBMFF boxes)
   --all             Show both header and content (default if no options specified)
-  -v, --verbose     Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stco)
+  -v, --verbose     Show verbose output including large technical boxes (mdat, free, stts, stsc, stsz, stz2, stco, co64, ctts, stss)
   -d, --dump        Display hexdump of frame/box data for low-level analysis
   --format <FORMAT> Dissect as this format instead of detecting it [possible values: id3v2.3, id3v2.4, isobmff]
   -h, --help        Print help

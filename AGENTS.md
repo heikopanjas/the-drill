@@ -129,8 +129,15 @@ See skill: `git-workflow`
   - `src/isobmff/boxes/data_reference.rs` - DataReferenceBox (dref prefix), UrlEntryBox, UrnEntryBox
   - `src/isobmff/boxes/item_protection.rs` - ItemProtectionBox (ipro prefix)
   - `src/isobmff/boxes/meta.rs` - MetaBox (meta layout: ISO FullBox or QuickTime)
-  - `src/isobmff/boxes/sample_table.rs` - Sample table boxes (stsd, stts, stsc, stsz, stco, co64)
-  - `src/isobmff/boxes/edit_list.rs` - EditListBox (elst)
+  - `src/isobmff/boxes/sample_description.rs` - SampleDescriptionBox (stsd)
+  - `src/isobmff/boxes/time_to_sample.rs` - TimeToSampleBox (stts) and CompositionOffsetBox (ctts), sharing `SampleRun`
+  - `src/isobmff/boxes/sample_to_chunk.rs` - SampleToChunkBox (stsc)
+  - `src/isobmff/boxes/sample_size.rs` - SampleSizeBox (stsz and compact stz2)
+  - `src/isobmff/boxes/chunk_offset.rs` - ChunkOffsetBox (stco and co64)
+  - `src/isobmff/boxes/sync_sample.rs` - SyncSampleBox (stss)
+  - `src/isobmff/boxes/edit_list.rs` - EditListBox (elst, versions 0 and 1)
+  - `src/isobmff/table.rs` - Shared table reading (entry count checked against the payload before allocation) and entry display
+  - `src/isobmff/track_check.rs` - Consistency pass over each `stbl` after the walk
   - `src/isobmff/boxes/chapter.rs` - ChapterBox (chap)
   - `src/isobmff/boxes/metadata_keys.rs` - MetadataMeanBox, MetadataNameBox (mean, name)
 
@@ -156,7 +163,7 @@ See skill: `git-workflow`
 - **Dissector Builder Pattern**: `DissectorBuilder` analyzes file headers and selects the appropriate dissector from a static list, without allocation
 - **Error Handling**: Fallible functions return `anyhow::Result` with context (path, offset, box/frame type); the CLI prints the full cause chain
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with tag-level unsynchronization, typed frame decoders and UTF-16 text support. Frame-level flags are not applied yet (see `docs/CODE_REVIEW_FIX_PLAN.md`)
-- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 22 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
+- **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, and `dref`/`ipro`/`meta` prefixes are decoded before their children. 26 box types have typed decoders, plus the `ipro` and `meta` headers; the remaining named types are described but opaque
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
 - **CLI Interface**: Subcommand-based interface with `dissect` command for file analysis
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support

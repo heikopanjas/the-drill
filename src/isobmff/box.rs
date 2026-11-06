@@ -50,6 +50,19 @@ impl IsobmffBox
     }
 }
 
+/// Returns the diagnostic path of a box labelled `label` inside the box at `parent_path`, which is empty at top level
+pub fn child_path(parent_path: &str, label: &str) -> String
+{
+    if parent_path.is_empty() == true
+    {
+        label.to_string()
+    }
+    else
+    {
+        format!("{}/{}", parent_path, label)
+    }
+}
+
 /// Get human-readable description for box types
 pub fn get_box_description(box_type: &FourCc) -> &'static str
 {
