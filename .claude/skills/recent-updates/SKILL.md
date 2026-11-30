@@ -66,7 +66,8 @@ Add an entry (without being asked) whenever any of these happen:
 
 ## Safety Notes
 
-- slopctl preserves the log automatically: re-running `init` skips a modified `UPDATES.md`,
-  and `merge` only touches content above the marker
-- Do NOT refresh `UPDATES.md` with `slopctl update --file UPDATES.md --force` - a forced
-  overwrite replaces the whole file, including the log
+- slopctl preserves the log automatically: `init` and `update` create `UPDATES.md` when it
+  is missing but never overwrite it, under any flag, and `merge` only touches the content
+  above the marker
+- `slopctl update --file UPDATES.md` on an existing log is refused; use `slopctl merge` to
+  bring in template changes above the marker
