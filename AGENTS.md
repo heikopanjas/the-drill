@@ -91,6 +91,7 @@ See skill: `git-workflow`
   - `src/mpeg_audio_dissector.rs` - Recognizes MPEG audio without an ID3v2 tag (frames are not dissected)
   - `src/unknown_dissector.rs` - Fallback dissector for unrecognized formats
   - `src/cli.rs` - CLI argument structures and commands
+  - `src/completions.rs` - `write_completions`: the shell completion script of the `drill` command, generated from `Cli` with `clap_complete`
   - `src/indented.rs` - `Indented`: displays multi-line content with every non-empty line indented; use it instead of per-line loops
   - `src/hexdump.rs` - `HexDump` display of raw bytes with file offsets
   - `src/printable.rs` - `Printable` display of file-provided text with control and bidirectional characters escaped
@@ -192,6 +193,7 @@ See skill: `git-workflow`
 - `proptest 1` (dev-dependency) for property-based robustness tests
 - `libfuzzer-sys 0.4` in the separate `fuzz/` crate (excluded from the main build)
 - `clap 4.5` with derive features for CLI argument parsing
+- `clap_complete 4.6` for shell completion scripts (`completions` command)
 - `owo-colors 4.1` with the `supports-colors` feature for colored output on terminals
 
 ### Technical Implementation
@@ -207,7 +209,7 @@ See skill: `git-workflow`
 - **ID3v2 Support**: Dissection of ID3v2.3 and ID3v2.4 tags (header, extended header, frames) with typed frame decoders and UTF-16 text support. ID3v2.3 undoes unsynchronisation for the whole tag; ID3v2.4 frame sizes count on-disk bytes, so its tag-level and frame-level unsynchronisation are undone per frame. Frame format additions are removed before decoding, compressed or encrypted frames stay opaque, and unknown but well-formed frame IDs are kept
 - **ISOBMFF Support**: Hierarchical box walking for ISO Base Media File Format containers (MP4, MOV, M4A, M4V, 3GP, etc.) with box sizes validated against each parent. Box types are raw `FourCc` bytes; compare them with byte literals (`box_type == b"moov"`), never with lossy strings. Whether a box is a container depends on its parent (`ContainerKind::of`): children of `ilst` are metadata items, children of `stsd` are sample entries whose layout follows the track handler (`TrackContext` in the walker scope), and `dref`/`ipro`/`meta`/`iinf`/`stsd`/sample entry prefixes are decoded before their children. 87 box types have typed decoders in any context, plus sample entries, track references, QuickTime user data text and iTunes values in theirs; the remaining named types are described but opaque. The README capability matrix lists them and `test_readme_capability_matrix_matches_the_dispatcher` checks it against the dispatcher, so a new decoder needs a matrix row
 - **File Format Detection**: `can_handle` receives the source and reads what it needs; a source too short for a format is "not this format", not an error. Order: ID3v2.3, ID3v2.4 (10-byte header), ISOBMFF (walk up to 4 top-level boxes: accept `ftyp`/`styp`/`moov`/`moof`/`sidx` after only `free`/`skip`/`wide`/`mdat`/`uuid`, no brand list), MPEG audio frame sync, then Unknown. `--format` (`FormatOverride`) bypasses detection
-- **CLI Interface**: The `drill` command with a `dissect` subcommand for file analysis; clap's `name` and `bin_name` fix the usage line to `drill` whatever the executable file is called. README examples start with `$ drill `, and release assets are named `drill-<tag>-<platform>`
+- **CLI Interface**: The `drill` command with a `dissect` subcommand for file analysis and a `completions <SHELL>` subcommand that prints a bash, elvish, fish, PowerShell or zsh completion script generated from the `Cli` definition, so completions follow every new option without manual upkeep. clap_complete generators panic on write errors (fish even in `try_generate`), so the script is generated into memory and written with one fallible `write_all`; a closed pipe exits quietly as in `dissect`; clap's `name` and `bin_name` fix the usage line to `drill` whatever the executable file is called. README examples start with `$ drill `, and release assets are named `drill-<tag>-<platform>`
 - **Cross-Platform**: Windows, macOS, and Linux compatibility with proper terminal color support
 - **Output Safety**: Display every string taken from a file through `Printable`, including paths and diagnostic text. Color only through `if_supports_color(Stream::Stdout | Stream::Stderr, ...)` so piped output stays plain and `--color` can override it. Show offsets as file offsets; label bytes that are not stored as shown (for example "Decoded data")
 - **Toolchain**: `rust-toolchain.toml` pins a dated nightly (`nightly-2026-10-31`) with the `rustfmt`, `clippy` and `llvm-tools` components, because `.rustfmt.toml` uses unstable options and the coverage gate needs branch coverage and `#[coverage(off)]` (`feature(coverage_attribute)`, enabled only for test builds); both workflows install it with `rustup toolchain install`. Bump the pin deliberately and fix new lints in the same change

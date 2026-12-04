@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-04 (v4.1.0, shell completions command, 17:30 CET)
+
+- added drill completions <SHELL> for bash, elvish, fish, powershell and zsh; the script is generated from the clap Cli definition by clap_complete 4.6 in the new src/completions.rs (write_completions)
+- the script is generated into memory and then written and flushed, so write errors become anyhow errors and a closed pipe exits quietly like dissect; the clap_complete generators panic on write errors, fish even in try_generate
+- main.rs dispatches both subcommands and shares one error report; the readme documents loading the scripts and tests the completions help as an example
+- rationale: completions derived from the command definition stay in sync with every new option without manual upkeep
+- version bump: 4.0.0 to 4.1.0 (MINOR - new command, backward compatible)
+
 ### 2026-12-04 (v4.0.0, binary renamed to drill, 17:01 CET)
 
 - the executable is now drill instead of the-drill: a bin entry in Cargo.toml, the clap name and bin_name, the cli and readme tests, readme examples and the binary paths and release asset names in both workflows

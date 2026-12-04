@@ -1,6 +1,6 @@
 [package]
 name = "the-drill"
-version = "4.0.0"
+version = "4.1.0"
 edition = "2024"
 
 # The package and library keep the project name; the executable is the short command
@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.6"
 owo-colors = { version = "4.1", features = ["supports-colors"] }
 
 [dev-dependencies]

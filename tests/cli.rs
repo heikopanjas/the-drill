@@ -1,4 +1,4 @@
-//! End-to-end tests of the `dissect` command: standard output, diagnostics on standard error, and exit status
+//! End-to-end tests of the `dissect` and `completions` commands: standard output, diagnostics on standard error, and exit status
 
 // Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
 #![allow(clippy::bool_comparison)]
@@ -33,7 +33,13 @@ fn dissect(name: &str, bytes: &[u8], args: &[&str]) -> Run
 /// Runs `drill dissect` on `path` with `args`
 fn dissect_path(path: &PathBuf, args: &[&str]) -> Run
 {
-    let output = Command::new(env!("CARGO_BIN_EXE_drill")).arg("dissect").arg(path).args(args).output().unwrap();
+    run(Command::new(env!("CARGO_BIN_EXE_drill")).arg("dissect").arg(path).args(args))
+}
+
+/// Runs `command` to completion and captures its output
+fn run(command: &mut Command) -> Run
+{
+    let output = command.output().unwrap();
     Run {
         status: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -281,4 +287,25 @@ fn test_every_output_flag_combination_succeeds()
             }
         }
     }
+}
+
+#[test]
+fn test_completions_print_a_script_for_every_shell()
+{
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"]
+    {
+        let run = run(Command::new(env!("CARGO_BIN_EXE_drill")).args(["completions", shell]));
+        assert_eq!(run.status, Some(0), "{}: {}", shell, run.stderr);
+        assert!(run.stderr.is_empty(), "{}: {}", shell, run.stderr);
+        assert!(run.stdout.contains("dissect") == true && run.stdout.contains("completions") == true, "{}: {}", shell, run.stdout);
+    }
+}
+
+#[test]
+fn test_completions_reject_an_unknown_shell()
+{
+    let run = run(Command::new(env!("CARGO_BIN_EXE_drill")).args(["completions", "tcsh"]));
+    assert_eq!(run.status, Some(2));
+    assert!(run.stdout.is_empty() == true);
+    assert!(run.stderr.contains("[possible values: bash, elvish, fish, powershell, zsh]") == true, "{}", run.stderr);
 }

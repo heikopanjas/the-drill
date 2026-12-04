@@ -176,6 +176,43 @@ Options:
           Print help (see a summary with '-h')
 ```
 
+### Shell Completions
+
+`drill completions <SHELL>` prints a completion script for commands, options and option values to standard output:
+
+<!-- example -->
+```text
+$ drill completions --help
+Print a shell completion script for drill
+
+Usage: drill completions <SHELL>
+
+Arguments:
+  <SHELL>  Shell to complete drill commands in [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+  -h, --help  Print help
+```
+
+Load it in the shell's startup file, or save it where the shell looks for completions:
+
+```bash
+# Bash (~/.bashrc)
+source <(drill completions bash)
+
+# Zsh: save into a directory on $fpath, then restart the shell
+drill completions zsh > ~/.zfunc/_drill
+
+# Fish
+drill completions fish > ~/.config/fish/completions/drill.fish
+
+# Elvish (~/.config/elvish/rc.elv)
+eval (drill completions elvish | slurp)
+
+# PowerShell ($PROFILE)
+drill completions powershell | Out-String | Invoke-Expression
+```
+
 ### Diagnostics and Exit Status
 
 The dissection is written to standard output. Problems are listed afterwards on standard error, one
@@ -630,6 +667,7 @@ fixing it.
 
 - **anyhow 1.0** - Error handling with context chains
 - **clap 4.5** - Command-line argument parsing with derive features
+- **clap_complete 4.6** - Shell completion scripts for the `completions` command
 - **owo-colors 4.1** - Colored terminal output, with terminal detection (`supports-colors` feature)
 - **proptest 1** (development only) - Property-based robustness tests
 

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 
 #[derive(Parser)]
 #[command(name = "drill", bin_name = "drill")]
@@ -16,7 +17,18 @@ pub struct Cli
 pub enum Commands
 {
     /// Dissect and analyze media files
-    Dissect(DissectArgs)
+    Dissect(DissectArgs),
+    /// Print a shell completion script for drill
+    Completions(CompletionsArgs)
+}
+
+/// Command-line arguments of the `completions` command
+#[derive(Args, Debug, Clone, Copy)]
+pub struct CompletionsArgs
+{
+    /// Shell to complete drill commands in
+    #[arg(value_enum)]
+    pub shell: Shell
 }
 
 /// Command-line arguments of the `dissect` command

@@ -8,6 +8,7 @@
 mod bit_reader;
 mod byte_reader;
 mod cli;
+mod completions;
 mod diagnostic;
 mod dissect;
 mod dissection;
@@ -25,7 +26,8 @@ mod record;
 mod unknown_dissector;
 
 pub use anyhow::Result;
-pub use cli::{Cli, ColorChoice, Commands, DissectArgs, DissectOptions, FormatOverride};
+pub use cli::{Cli, ColorChoice, Commands, CompletionsArgs, DissectArgs, DissectOptions, FormatOverride};
+pub use completions::write_completions;
 pub use diagnostic::{Diagnostic, DiagnosticKind, DissectReport};
 pub use dissect::{dissect_file, dissect_source};
 pub use dissection::Dissection;
