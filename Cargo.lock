@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "the-drill"
-version = "3.14.3"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "clap",

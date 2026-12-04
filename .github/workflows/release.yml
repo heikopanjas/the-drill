@@ -76,13 +76,13 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            name: the-drill-${{ github.ref_name }}-linux
+            name: drill-${{ github.ref_name }}-linux
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            name: the-drill-${{ github.ref_name }}-windows.exe
+            name: drill-${{ github.ref_name }}-windows.exe
           - os: macos-latest
             target: universal-apple-darwin
-            name: the-drill-${{ github.ref_name }}-macos
+            name: drill-${{ github.ref_name }}-macos
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
@@ -118,21 +118,21 @@ jobs:
         run: |
           cargo build --locked --release --target x86_64-apple-darwin
           cargo build --locked --release --target aarch64-apple-darwin
-          lipo -create -output the-drill-universal \
-              target/x86_64-apple-darwin/release/the-drill \
-              target/aarch64-apple-darwin/release/the-drill
+          lipo -create -output drill-universal \
+              target/x86_64-apple-darwin/release/drill \
+              target/aarch64-apple-darwin/release/drill
 
       - name: Prepare binary (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: cp target/${{ matrix.target }}/release/the-drill ${{ matrix.name }}
+        run: cp target/${{ matrix.target }}/release/drill ${{ matrix.name }}
 
       - name: Prepare binary (Windows)
         if: matrix.os == 'windows-latest'
-        run: cp target/${{ matrix.target }}/release/the-drill.exe ${{ matrix.name }}
+        run: cp target/${{ matrix.target }}/release/drill.exe ${{ matrix.name }}
 
       - name: Prepare binary (macOS Universal)
         if: matrix.target == 'universal-apple-darwin'
-        run: cp the-drill-universal ${{ matrix.name }}
+        run: cp drill-universal ${{ matrix.name }}
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
@@ -159,9 +159,9 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            artifacts/the-drill-${{ github.ref_name }}-linux/the-drill-${{ github.ref_name }}-linux
-            artifacts/the-drill-${{ github.ref_name }}-windows.exe/the-drill-${{ github.ref_name }}-windows.exe
-            artifacts/the-drill-${{ github.ref_name }}-macos/the-drill-${{ github.ref_name }}-macos
+            artifacts/drill-${{ github.ref_name }}-linux/drill-${{ github.ref_name }}-linux
+            artifacts/drill-${{ github.ref_name }}-windows.exe/drill-${{ github.ref_name }}-windows.exe
+            artifacts/drill-${{ github.ref_name }}-macos/drill-${{ github.ref_name }}-macos
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -4,6 +4,13 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-04 (v4.0.0, binary renamed to drill, 17:01 CET)
+
+- the executable is now drill instead of the-drill: a bin entry in Cargo.toml, the clap name and bin_name, the cli and readme tests, readme examples and the binary paths and release asset names in both workflows
+- the package, the library crate (the_drill), the repository and the fuzz crate keep the project name
+- rationale: a short command is easier to type; the project name stays unchanged elsewhere
+- version bump: 3.14.3 to 4.0.0 (MAJOR - scripts and users invoking the-drill must switch to drill)
+
 ### 2026-12-04 (v3.14.3, 100 percent coverage gate, 16:49 CET)
 
 - added a non-negotiable release gate: scripts/coverage.sh fails unless every line, region, function and branch of production code is covered (cargo-llvm-cov with branch coverage); build ci runs it on linux before the build job and the release workflow before building binaries; rust-toolchain.toml now installs llvm-tools

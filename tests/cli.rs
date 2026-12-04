@@ -20,7 +20,7 @@ struct Run
     stderr: String
 }
 
-/// Writes `bytes` to a temporary file named after `name`, runs `the-drill dissect` on it with `args`, and removes it
+/// Writes `bytes` to a temporary file named after `name`, runs `drill dissect` on it with `args`, and removes it
 fn dissect(name: &str, bytes: &[u8], args: &[&str]) -> Run
 {
     let path = std::env::temp_dir().join(format!("the-drill-cli-{}-{}", std::process::id(), name));
@@ -30,10 +30,10 @@ fn dissect(name: &str, bytes: &[u8], args: &[&str]) -> Run
     run
 }
 
-/// Runs `the-drill dissect` on `path` with `args`
+/// Runs `drill dissect` on `path` with `args`
 fn dissect_path(path: &PathBuf, args: &[&str]) -> Run
 {
-    let output = Command::new(env!("CARGO_BIN_EXE_the-drill")).arg("dissect").arg(path).args(args).output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_drill")).arg("dissect").arg(path).args(args).output().unwrap();
     Run {
         status: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -247,7 +247,7 @@ fn test_closed_output_pipe_ends_quietly()
     let path = std::env::temp_dir().join(format!("the-drill-cli-{}-pipe.mp3", std::process::id()));
     fs::write(&path, fixtures::id3_tag(4, 0, &frames)).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_the-drill")).arg("dissect").arg(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_drill")).arg("dissect").arg(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let mut first_bytes = [0u8; 64];
     child.stdout.as_mut().unwrap().read_exact(&mut first_bytes).unwrap();
     drop(child.stdout.take());

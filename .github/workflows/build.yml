@@ -142,6 +142,6 @@ jobs:
         run: |
           cargo build --locked --release --target x86_64-apple-darwin
           cargo build --locked --release --target aarch64-apple-darwin
-          lipo -create -output the-drill-universal \
-              target/x86_64-apple-darwin/release/the-drill \
-              target/aarch64-apple-darwin/release/the-drill
+          lipo -create -output drill-universal \
+              target/x86_64-apple-darwin/release/drill \
+              target/aarch64-apple-darwin/release/drill

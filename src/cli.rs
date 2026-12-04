@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
-#[command(name = "the-drill", bin_name = "the-drill")]
+#[command(name = "drill", bin_name = "drill")]
 #[command(about = "A versatile media file analysis tool")]
 #[command(version)]
 pub struct Cli

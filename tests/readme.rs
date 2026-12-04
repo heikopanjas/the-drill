@@ -1,7 +1,7 @@
 //! Checks that the command examples in README.md show the output of the current binary
 //!
 //! An example is a `text` code block after a `<!-- example -->` marker. Its first line is the command, such as
-//! `$ the-drill dissect clip.m4a`; the rest is the expected output. `> /dev/null` compares standard error instead of
+//! `$ drill dissect clip.m4a`; the rest is the expected output. `> /dev/null` compares standard error instead of
 //! standard output, and `; echo "exit status $?"` appends the exit status. The files the examples name are built here
 //! from the shared fixture builders. Run with `README_UPDATE=1` to rewrite the examples from the current output.
 
@@ -130,7 +130,7 @@ fn example_file(name: &str) -> Option<Vec<u8>>
 /// Runs the example command `command` in `directory` and returns what the example shows
 fn run_example(command: &str, directory: &Path) -> String
 {
-    let invocation = command.strip_prefix("$ the-drill ").unwrap_or_else(|| panic!("example command must start with '$ the-drill ': {}", command));
+    let invocation = command.strip_prefix("$ drill ").unwrap_or_else(|| panic!("example command must start with '$ drill ': {}", command));
     let show_stderr = invocation.contains("> /dev/null");
     let show_status = invocation.contains("echo \"exit status $?\"");
     let args: Vec<&str> = invocation.split([';', '>']).next().unwrap_or_default().split_whitespace().collect();
@@ -142,7 +142,7 @@ fn run_example(command: &str, directory: &Path) -> String
             fs::write(directory.join(name), bytes).unwrap();
         }
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_the-drill")).args(&args).current_dir(directory).output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_drill")).args(&args).current_dir(directory).output().unwrap();
     let mut shown = String::from_utf8_lossy(
         if show_stderr == true
         {

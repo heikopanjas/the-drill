@@ -75,7 +75,7 @@ cd the-drill
 cargo build --release
 ```
 
-The binary will be available at `target/release/the-drill`.
+The binary will be available at `target/release/drill` (`drill.exe` on Windows).
 
 ### Development Build
 
@@ -89,50 +89,50 @@ cargo build
 
 ```bash
 # Analyze an MP3 file with full output
-the-drill dissect song.mp3
+drill dissect song.mp3
 
 # Analyze an M4A/MP4 file
-the-drill dissect podcast.m4a
+drill dissect podcast.m4a
 
 # Analyze a video file
-the-drill dissect movie.mp4
+drill dissect movie.mp4
 ```
 
 ### Granular Output Control
 
 ```bash
 # Show only header information (ID3v2 header or ISOBMFF ftyp)
-the-drill dissect --header podcast.mp3
-the-drill dissect --header video.mp4
+drill dissect --header podcast.mp3
+drill dissect --header video.mp4
 
 # Show only data structures (frames/boxes content)
-the-drill dissect --data audiobook.mp3
-the-drill dissect --data movie.m4a
+drill dissect --data audiobook.mp3
+drill dissect --data movie.m4a
 
 # Show everything (default)
-the-drill dissect --all music.mp3
-the-drill dissect --all audio.m4a
+drill dissect --all music.mp3
+drill dissect --all audio.m4a
 
 # Show verbose output (includes technical boxes like mdat, free, sample tables)
-the-drill dissect --verbose podcast.m4a
+drill dissect --verbose podcast.m4a
 
 # Display hexdump of frame/box data
-the-drill dissect --dump song.mp3
-the-drill dissect --dump audio.m4a
+drill dissect --dump song.mp3
+drill dissect --dump audio.m4a
 
 # Combine options
-the-drill dissect --data --dump podcast.m4a
-the-drill dissect --all --verbose --dump video.mp4
+drill dissect --data --dump podcast.m4a
+drill dissect --all --verbose --dump video.mp4
 ```
 
 ### Command Reference
 
 <!-- example -->
 ```text
-$ the-drill dissect --help
+$ drill dissect --help
 Dissect and analyze media files
 
-Usage: the-drill dissect [OPTIONS] <FILE>
+Usage: drill dissect [OPTIONS] <FILE>
 
 Arguments:
   <FILE>
@@ -184,7 +184,7 @@ sample table whose durations cover one sample more than it holds:
 
 <!-- example -->
 ```text
-$ the-drill dissect broken.mp4 > /dev/null; echo "exit status $?"
+$ drill dissect broken.mp4 > /dev/null; echo "exit status $?"
 ✗ malformed 'moov/mvhd' at offset 0x00000020: 20-byte payload: Need 4 bytes at offset 20, only 0 remain
 ✗ malformed 'moov/trak/mdia/minf/stbl' at offset 0x00000054: stts covers 4 samples, but the sample size table declares 3
 exit status 2
@@ -229,7 +229,7 @@ and fails when the output differs (run it with `README_UPDATE=1` to refresh the 
 
 <!-- example -->
 ```text
-$ the-drill dissect podcast.mp3
+$ drill dissect podcast.mp3
 Analyzing file: podcast.mp3
 Detected format: ID3v2.4 (ID3v2.4 Dissector)
   Raw header bytes: [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x45]
@@ -311,7 +311,7 @@ Technical boxes such as `mdat` and the sample tables are hidden unless `--verbos
 
 <!-- example -->
 ```text
-$ the-drill dissect clip.m4a
+$ drill dissect clip.m4a
 Analyzing file: clip.m4a
 Detected format: ISOBMFF (ISO Base Media File Format Dissector)
 
@@ -422,7 +422,7 @@ Box at offset 0x0000001C: 'moov' (Movie Metadata Container) - Size: 738 bytes
 
 <!-- example -->
 ```text
-$ the-drill dissect --header podcast.mp3
+$ drill dissect --header podcast.mp3
 Analyzing file: podcast.mp3
 Detected format: ID3v2.4 (ID3v2.4 Dissector)
   Raw header bytes: [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x45]
@@ -436,7 +436,7 @@ ID3v2 Header Found:
 
 <!-- example -->
 ```text
-$ the-drill dissect --header clip.m4a
+$ drill dissect --header clip.m4a
 Analyzing file: clip.m4a
 Detected format: ISOBMFF (ISO Base Media File Format Dissector)
 
@@ -451,7 +451,7 @@ Box at offset 0x00000000: 'ftyp' (File Type and Compatibility) - Size: 28 bytes
 
 <!-- example -->
 ```text
-$ the-drill dissect --data --dump song.mp3
+$ drill dissect --data --dump song.mp3
 Analyzing file: song.mp3
 Detected format: ID3v2.3 (ID3v2.3 Dissector)
 
