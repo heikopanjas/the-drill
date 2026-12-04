@@ -153,7 +153,7 @@ impl ItemInfoEntryBox
         {
             None
         };
-        let (item_name, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "item name", problems);
+        let (item_name, rest) = read_null_terminated(reader.rest(), "item name", problems);
 
         let mut entry = ItemInfoEntryBox {
             version,
@@ -245,9 +245,11 @@ impl fmt::Display for ItemInfoEntryBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_pitm_and_iinf_versions()
@@ -283,5 +285,59 @@ mod tests
         ItemInfoEntryBox::parse(&[&[2, 0, 0, 0, 0, 1, 0, 0][..], b"Exif", b"\0junk"].concat(), &mut problems).unwrap();
         assert_eq!(problems, ["4 bytes follow the item information"]);
         assert!(ItemInfoEntryBox::parse(&[2, 0, 0, 0, 0, 1, 0, 0, b'h', b'v'], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_fixed_fields_are_errors()
+    {
+        let pitm = [1, 0, 0, 0, 0, 0, 0, 7];
+        let iinf = [1, 0, 0, 0, 0, 0, 0, 2];
+        let infe = [&[2, 0, 0, 0, 0, 1, 0, 0][..], b"hvc1"].concat();
+        for len in 0..pitm.len()
+        {
+            assert!(PrimaryItemBox::parse(&pitm[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+            assert!(ItemInfoBox::parse(&iinf[..len]).is_err(), "{} bytes", len);
+        }
+        for len in 0..infe.len()
+        {
+            assert!(ItemInfoEntryBox::parse(&infe[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_pitm_and_iinf_display()
+    {
+        assert_eq!(display_with_failures(&PrimaryItemBox::parse(&[0, 0, 0, 0, 0, 7], &mut Vec::new()).unwrap()), "Version: 0\nPrimary Item ID: 7\n");
+        assert_eq!(display_with_failures(&ItemInfoBox::parse(&[0, 0, 0, 0, 0, 3]).unwrap()), "Version: 0\nEntry Count: 3\n");
+    }
+
+    #[test]
+    fn test_infe_version_1_ignores_trailing_extension()
+    {
+        let mut problems = Vec::new();
+        let v1 = ItemInfoEntryBox::parse(&[&[1, 0, 0, 0, 0, 4, 0, 0][..], b"n\0image/jpeg\0\0ext"].concat(), &mut problems).unwrap();
+        assert!(problems.is_empty(), "{:?}", problems);
+        assert_eq!(v1.content_encoding, None);
+        assert_eq!(display_with_failures(&v1), "Version: 1\nItem ID: 4\nItem Name: \"n\"\nContent Type: \"image/jpeg\"\n");
+    }
+
+    #[test]
+    fn test_infe_display_of_mime_fields()
+    {
+        let v0 = ItemInfoEntryBox::parse(&[&[0, 0, 0, 1, 0, 3, 0, 2][..], b"a\0text/plain\0gzip\0"].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&v0),
+            "Version: 0\nItem ID: 3 (hidden)\nItem Name: \"a\"\nProtection Index: 2\nContent Type: \"text/plain\"\nContent Encoding: \"gzip\"\n"
+        );
+        let no_encoding = ItemInfoEntryBox::parse(&[&[0, 0, 0, 0, 0, 3, 0, 0][..], b"a\0text/plain\0\0"].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(no_encoding.content_encoding.as_deref(), Some(""));
+        assert_eq!(display_with_failures(&no_encoding), "Version: 0\nItem ID: 3\nItem Name: \"a\"\nContent Type: \"text/plain\"\n");
+    }
+
+    #[test]
+    fn test_infe_display_of_item_type_and_uri()
+    {
+        let uri = ItemInfoEntryBox::parse(&[&[2, 0, 0, 0, 0, 2, 0, 0][..], b"uri ", b"\0urn:mpeg:x\0"].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&uri), "Version: 2\nItem ID: 2\nItem Type: 'uri '\nItem Name: \"\"\nItem URI Type: \"urn:mpeg:x\"\n");
     }
 }

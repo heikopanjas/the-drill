@@ -5,7 +5,7 @@ use crate::{
     byte_reader::ByteReader,
     isobmff::{
         fields::FullBoxHeader,
-        table::{check_no_trailing_bytes, read_table_header, write_entries}
+        table::{check_no_trailing_bytes, read_table, write_entries}
     }
 };
 
@@ -43,7 +43,7 @@ impl SampleDependencyBox
         let mut reader = ByteReader::new(data);
         let version = FullBoxHeader::read(&mut reader, "sdtp", &[0])?.version;
         let samples = reader
-            .bytes(reader.remaining())?
+            .rest()
             .iter()
             .map(|&byte| SampleDependency { is_leading: byte >> 6, depends_on: (byte >> 4) & 3, is_depended_on: (byte >> 2) & 3, has_redundancy: byte & 3 })
             .collect();
@@ -95,7 +95,7 @@ impl DegradationPriorityBox
     {
         let mut reader = ByteReader::new(data);
         let version = FullBoxHeader::read(&mut reader, "stdp", &[0])?.version;
-        let (pairs, rest) = reader.bytes(reader.remaining())?.as_chunks::<2>();
+        let (pairs, rest) = reader.rest().as_chunks::<2>();
         if rest.is_empty() == false
         {
             problems.push("1 byte follows the last 16-bit priority".to_string());
@@ -173,8 +173,8 @@ impl ShadowSyncSampleBox
     /// Returns an error if the entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "stsh", &[0], |_| 8)?;
-        let entries = (0..count).map(|_| Ok((reader.u32()?, reader.u32()?))).collect::<Result<Vec<_>>>()?;
+        let (header, records, reader) = read_table(data, "stsh", &[0], |_| 8)?;
+        let entries = records.map(|mut record| (record.u32(), record.u32())).collect();
         check_no_trailing_bytes(&reader, problems);
         Ok(ShadowSyncSampleBox { version: header.version, entries })
     }
@@ -191,9 +191,11 @@ impl fmt::Display for ShadowSyncSampleBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_sdtp_and_stdp()
@@ -222,5 +224,42 @@ mod tests
         let stsh = ShadowSyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 1], &mut Vec::new()).unwrap();
         assert_eq!(stsh.entries, [(5, 1)]);
         assert!(ShadowSyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 1], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_headers_error()
+    {
+        for len in 0..4
+        {
+            assert!(SampleDependencyBox::parse(&[0; 4][..len], &mut Vec::new()).is_err(), "sdtp length {}", len);
+            assert!(DegradationPriorityBox::parse(&[0; 4][..len], &mut Vec::new()).is_err(), "stdp length {}", len);
+        }
+        let padb = [0, 0, 0, 0, 0, 0, 0, 1, 0x10];
+        for len in 0..padb.len()
+        {
+            assert!(PaddingBitsBox::parse(&padb[..len], &mut Vec::new()).is_err(), "padb length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_sdtp_display_counts_and_lists_samples()
+    {
+        let sdtp = SampleDependencyBox::parse(&[0, 0, 0, 0, 0b1010_0000, 0b0001_1001], &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&sdtp),
+            "Version: 0\nSample Count: 2\nIndependent Samples: 1, Disposable Samples: 1\n  [1] leading 2, depends on 2, depended on 0, redundancy 0\n  [2] leading \
+             0, depends on 1, depended on 2, redundancy 1\n"
+        );
+    }
+
+    #[test]
+    fn test_stdp_padb_and_stsh_display()
+    {
+        let stdp = DegradationPriorityBox::parse(&[0, 0, 0, 0, 0, 1, 0, 2], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&stdp), "Version: 0\nSample Count: 2\n  [1] priority 1\n  [2] priority 2\n");
+        let padb = PaddingBitsBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1, 0x30], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&padb), "Version: 0\nSample Count: 1\n  [1] 3 padding bits\n");
+        let stsh = ShadowSyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 1], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&stsh), "Version: 0\nEntry Count: 1\n  [1] sample 5 can be replaced by sync sample 1\n");
     }
 }

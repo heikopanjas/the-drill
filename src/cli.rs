@@ -123,6 +123,7 @@ impl From<&DissectArgs> for DissectOptions
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;

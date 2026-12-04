@@ -91,7 +91,7 @@ impl FrameFormat
         let data_length =
             read_if(flags & V4_DATA_LENGTH != 0, || decode_synchsafe_int(reader.bytes(4)?)).context("Frame data length indicator is missing or not synchsafe")?;
         let compressed = flags & V4_COMPRESSION != 0;
-        let data = reader.bytes(reader.remaining())?.to_vec();
+        let data = reader.rest().to_vec();
 
         if compressed == true && data_length.is_none() == true
         {
@@ -116,7 +116,7 @@ impl FrameFormat
         let data_length = read_if(flags & V3_COMPRESSION != 0, || reader.u32()).context("Frame is missing its decompressed size")?;
         let encryption_method = read_if(flags & V3_ENCRYPTION != 0, || reader.u8()).context("Frame is missing its encryption method")?;
         let group_id = read_if(flags & V3_GROUPING != 0, || reader.u8()).context("Frame is missing its group identifier")?;
-        let data = reader.bytes(reader.remaining())?.to_vec();
+        let data = reader.rest().to_vec();
 
         Ok((FrameFormat { group_id, encryption_method, data_length, compressed: flags & V3_COMPRESSION != 0, unsynchronised: false }, data))
     }
@@ -183,6 +183,7 @@ fn report_unknown_flags(flags: u16, defined: u16, problems: &mut Vec<String>)
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
@@ -251,6 +252,41 @@ mod tests
         assert_eq!(problems, ["undefined frame flags 0x0010 are set"]);
         let (_, _, problems) = decode(b"x", 0x0002, 3, false);
         assert_eq!(problems, ["undefined frame flags 0x0002 are set"]);
+    }
+
+    /// Returns the error of decoding each proper prefix of `encoded`
+    fn prefix_errors(encoded: &[u8], flags: u16, version: u8) -> Vec<String>
+    {
+        (0..encoded.len()).map(|len| FrameFormat::decode(&encoded[..len], flags, version, false, &mut Vec::new()).unwrap_err().to_string()).collect()
+    }
+
+    #[test]
+    fn test_v4_truncated_additions_error()
+    {
+        let errors = prefix_errors(&[7, 3, 0, 0, 0, 2], V4_GROUPING | V4_ENCRYPTION | V4_DATA_LENGTH, 4);
+        let data_length = "Frame data length indicator is missing or not synchsafe";
+        assert_eq!(errors, ["Frame is missing its group identifier", "Frame is missing its encryption method", data_length, data_length, data_length, data_length]);
+    }
+
+    #[test]
+    fn test_v3_truncated_additions_error()
+    {
+        let errors = prefix_errors(&[0, 0, 1, 0, 4, 9], V3_COMPRESSION | V3_ENCRYPTION | V3_GROUPING, 3);
+        let size = "Frame is missing its decompressed size";
+        assert_eq!(errors, [size, size, size, size, "Frame is missing its encryption method", "Frame is missing its group identifier"]);
+    }
+
+    #[test]
+    fn test_describe_lists_every_transformation_and_addition()
+    {
+        let format =
+            FrameFormat { group_id: Some(9), encryption_method: Some(3), data_length: Some(20), compressed: true, unsynchronised: true };
+        assert_eq!(format.describe(), ["unsynchronised", "compressed", "encrypted with method 3", "group 9", "data length 20"]);
+        assert_eq!(format.opaque_reason().unwrap(), "frame is encrypted with method 3; its content is not decoded");
+
+        let compressed = FrameFormat { compressed: true, ..FrameFormat::default() };
+        assert_eq!(compressed.opaque_reason().unwrap(), "frame is zlib-compressed; its content is not decoded");
+        assert!(FrameFormat::default().describe().is_empty());
     }
 
     #[test]

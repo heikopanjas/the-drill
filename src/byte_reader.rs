@@ -2,7 +2,7 @@
 
 use anyhow::anyhow;
 
-use crate::{Result, require};
+use crate::{Result, record::Records, require};
 
 /// Bounds-checked big-endian cursor over a byte slice
 ///
@@ -37,10 +37,62 @@ impl<'a> ByteReader<'a>
     pub fn bytes(&mut self, count: usize) -> Result<&'a [u8]>
     {
         require!(count <= self.remaining(), Err(anyhow!("Need {} bytes at offset {}, only {} remain", count, self.position, self.remaining())));
+        Ok(self.take(count))
+    }
 
+    /// Checks that `needed` bytes for `count` table entries remain, before any entry is read or allocated
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if fewer than `needed` bytes remain
+    pub fn check_records_fit(&self, needed: u64, count: u32) -> Result<()>
+    {
+        require!(needed <= self.remaining() as u64, Err(anyhow!("{} entries need {} bytes, but only {} remain", count, needed, self.remaining())));
+        Ok(())
+    }
+
+    /// Splits off `count` records of `record_len` bytes each, after checking that they fit
+    ///
+    /// The check comes before anything is read or allocated, so a corrupt count cannot cause a large allocation. The
+    /// fields of each record are then read without failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, without advancing, if fewer than `count` times `record_len` bytes remain
+    ///
+    /// # Panics
+    ///
+    /// Panics if `record_len` is 0
+    pub fn records(&mut self, count: u32, record_len: usize) -> Result<Records<'a>>
+    {
+        Ok(Records::new(self.table(u64::from(count) * record_len as u64, count)?, record_len))
+    }
+
+    /// Reads the `needed` bytes of a table of `count` entries, after checking that they remain
+    ///
+    /// For packed tables whose length is not a whole number of bytes per entry; see [`ByteReader::records`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, without advancing, if fewer than `needed` bytes remain
+    pub fn table(&mut self, needed: u64, count: u32) -> Result<&'a [u8]>
+    {
+        self.check_records_fit(needed, count)?;
+        Ok(self.take(needed as usize))
+    }
+
+    /// Reads all remaining bytes, which may be none
+    pub fn rest(&mut self) -> &'a [u8]
+    {
+        self.take(self.remaining())
+    }
+
+    /// Returns the next `count` bytes, which the caller checked to remain
+    fn take(&mut self, count: usize) -> &'a [u8]
+    {
         let slice = &self.data[self.position..self.position + count];
         self.position += count;
-        Ok(slice)
+        slice
     }
 
     /// Skips the next `count` bytes
@@ -118,6 +170,7 @@ impl<'a> ByteReader<'a>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
@@ -145,6 +198,18 @@ mod tests
         assert!(reader.u32().is_err());
         assert_eq!(reader.remaining(), 3);
         assert_eq!(reader.u24().unwrap(), 0x0102);
+    }
+
+    #[test]
+    fn test_table_and_rest_take_checked_and_remaining_bytes()
+    {
+        let data = [1, 2, 3, 4, 5];
+        let mut reader = ByteReader::new(&data);
+
+        assert_eq!(reader.table(6, 12).unwrap_err().to_string(), "12 entries need 6 bytes, but only 5 remain");
+        assert_eq!(reader.table(2, 3).unwrap(), &[1, 2]);
+        assert_eq!(reader.rest(), &[3, 4, 5]);
+        assert_eq!(reader.rest(), &[] as &[u8]);
     }
 
     #[test]

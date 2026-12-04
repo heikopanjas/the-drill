@@ -218,6 +218,15 @@ fn test_colors_follow_the_color_option()
     let never = dissect("color-never.mp4", &malformed_mvhd_file(), &["--color", "never"]);
     assert!(never.stdout.contains('\u{1b}') == false && never.stderr.contains('\u{1b}') == false);
     assert!(never.stderr.contains("✗ malformed"));
+
+    // Malformed structures are marked red and other findings yellow; a fatal error is marked red
+    let unsupported_meta = fixtures::isobmff_box(b"meta", &fixtures::full_box_payload(1, 0, &[]));
+    let diagnostics = dissect("color-diagnostics.mp4", &[malformed_mvhd_file(), unsupported_meta].concat(), &["--color", "always"]);
+    assert!(diagnostics.stderr.contains("\u{1b}[31m✗\u{1b}[39m malformed"), "{}", diagnostics.stderr);
+    assert!(diagnostics.stderr.contains("\u{1b}[33m!\u{1b}[39m unsupported"), "{}", diagnostics.stderr);
+    let missing = dissect_path(&std::env::temp_dir().join("the-drill-cli-missing.mp4"), &["--color", "always"]);
+    assert_eq!(missing.status, Some(1));
+    assert!(missing.stderr.starts_with("\u{1b}[31m✗\u{1b}[39m Error: Failed to open"), "{}", missing.stderr);
 }
 
 #[test]

@@ -1,6 +1,7 @@
-# Nightly is required because .rustfmt.toml uses unstable rustfmt options. A dated pin keeps
-# formatting and newly added Clippy lints from changing underneath CI; bump it deliberately.
+# Nightly is required because .rustfmt.toml uses unstable rustfmt options and the coverage gate uses branch coverage
+# and #[coverage(off)] on test modules. A dated pin keeps formatting and newly added Clippy lints from changing
+# underneath CI; bump it deliberately. llvm-tools serves cargo-llvm-cov (scripts/coverage.sh).
 [toolchain]
 channel = "nightly-2026-10-31"
-components = ["rustfmt", "clippy"]
+components = ["rustfmt", "clippy", "llvm-tools"]
 profile = "minimal"

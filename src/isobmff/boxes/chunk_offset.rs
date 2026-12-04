@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     Result,
-    isobmff::table::{check_no_trailing_bytes, read_table_header, write_entries}
+    isobmff::table::{check_no_trailing_bytes, read_table, write_entries}
 };
 
 /// Chunk Offset Box: `stco` with 32-bit or `co64` with 64-bit file offsets
@@ -48,19 +48,19 @@ impl ChunkOffsetBox
         {
             ("stco", |_| 4)
         };
-        let (header, count, mut reader) = read_table_header(data, box_type, &[0], record_len)?;
-        let offsets = (0..count)
-            .map(|_| {
+        let (header, records, reader) = read_table(data, box_type, &[0], record_len)?;
+        let offsets = records
+            .map(|mut record| {
                 if offset_bits == 64
                 {
-                    reader.u64()
+                    record.u64()
                 }
                 else
                 {
-                    reader.u32().map(u64::from)
+                    u64::from(record.u32())
                 }
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         check_no_trailing_bytes(&reader, problems);
         Ok(ChunkOffsetBox { version: header.version, offset_bits, offsets })
     }
@@ -77,9 +77,11 @@ impl fmt::Display for ChunkOffsetBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_stco_and_co64_offsets()
@@ -93,5 +95,12 @@ mod tests
 
         assert!(ChunkOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 8], &mut Vec::new()).is_err());
         assert!(ChunkOffsetBox::parse_64(&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_display_lists_offsets_with_width()
+    {
+        let stco = ChunkOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 8, 0, 0, 1, 0], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&stco), "Version: 0\nEntry Count: 2 chunk offsets (32-bit)\n  [1] 0x00000008\n  [2] 0x00000100\n");
     }
 }

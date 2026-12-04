@@ -2,10 +2,7 @@ use std::fmt;
 
 use crate::{
     Result,
-    isobmff::{
-        fields::read_versioned_u64,
-        table::{check_no_trailing_bytes, read_table_header, write_entries}
-    }
+    isobmff::table::{check_no_trailing_bytes, read_table, write_entries}
 };
 
 /// One edit: a segment of the presentation timeline mapped to media time
@@ -40,7 +37,7 @@ impl EditListBox
     /// Returns an error if the declared entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "elst", &[0, 1], |version| {
+        let (header, records, reader) = read_table(data, "elst", &[0, 1], |version| {
             if version == 1
             {
                 20
@@ -51,21 +48,22 @@ impl EditListBox
             }
         })?;
         let version = header.version;
-        let entries = (0..count)
-            .map(|_| {
-                let segment_duration = read_versioned_u64(&mut reader, version)?;
+        let entries = records
+            .map(|mut record| {
+                let segment_duration = record.versioned_u64(version);
                 let media_time = if version == 1
                 {
-                    reader.u64()? as i64
+                    record.u64() as i64
                 }
                 else
                 {
-                    i64::from(reader.u32()? as i32)
+                    i64::from(record.u32() as i32)
                 };
-                let media_rate = f64::from(reader.i16()?) + f64::from(reader.i16()?) / 65536.0;
-                Ok(EditEntry { segment_duration, media_time, media_rate })
+                // 16.16 fixed point: a signed integer part and an unsigned fraction
+                let media_rate = f64::from(record.u32() as i32) / 65536.0;
+                EditEntry { segment_duration, media_time, media_rate }
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         check_no_trailing_bytes(&reader, problems);
 
         Ok(EditListBox { version, entries })
@@ -93,10 +91,11 @@ impl fmt::Display for EditListBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_elst_versions_and_signed_media_time()
@@ -117,5 +116,18 @@ mod tests
             assert!(EditListBox::parse(&v1[..len], &mut Vec::new()).is_err(), "length {}", len);
         }
         assert!(EditListBox::parse(&[2, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display_marks_empty_edits()
+    {
+        let payload =
+            [&[0, 0, 0, 0, 0, 0, 0, 2][..], &1000u32.to_be_bytes(), &(-1i32).to_be_bytes(), &[0, 1, 0, 0], &500u32.to_be_bytes(), &[0, 0, 0, 9, 0, 2, 0x80, 0]]
+                .concat();
+        let elst = EditListBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&elst),
+            "Version: 0\nEntry Count: 2 edit list entries\n  [1] duration 1000 units, empty edit, rate 1.00\n  [2] duration 500 units, media time 9, rate 2.50\n"
+        );
     }
 }

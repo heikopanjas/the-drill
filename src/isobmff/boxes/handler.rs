@@ -42,7 +42,7 @@ impl HandlerBox
         let reserved = reader.bytes(12)?;
         // QuickTime stores the component manufacturer in the first reserved word
         let manufacturer = String::from_utf8_lossy(&reserved[..4]).trim_end_matches('\0').to_string();
-        let name_bytes = reader.bytes(reader.remaining())?;
+        let name_bytes = reader.rest();
 
         let is_counted = matches!(component_type.as_bytes(), b"mhlr" | b"dhlr") && name_bytes.first().is_some_and(|&len| usize::from(len) == name_bytes.len() - 1);
         let name = if is_counted == true
@@ -107,10 +107,11 @@ impl fmt::Display for HandlerBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     /// Builds an hdlr payload with the given component type, handler type and name bytes
     fn hdlr_payload(component_type: &[u8; 4], handler_type: &[u8; 4], name: &[u8]) -> Vec<u8>
@@ -169,5 +170,47 @@ mod tests
         let mut payload = hdlr_payload(&[0; 4], b"vide", b"\0");
         payload[0] = 1;
         assert!(HandlerBox::parse(&payload, &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_handler_names_cover_known_types_and_fallback()
+    {
+        let names: Vec<&str> =
+            [b"vide", b"soun", b"hint", b"meta", b"mdir", b"mdta", b"auxv", b"text", b"sbtl", b"subt", b"clcp", b"tmcd", b"pict", b"alis", b"url ", b"xyz "]
+                .iter()
+                .map(|&&code| HandlerBox::get_handler_name(&FourCc(code)))
+                .collect();
+        assert_eq!(names, [
+            "Video Track", "Audio Track", "Hint Track", "Metadata Track", "Metadata Directory", "Metadata Keys", "Auxiliary Video Track", "Text/Subtitle Track",
+            "Subtitle Track", "Subtitle Track", "Closed Caption Track", "Timecode Track", "Picture Items or Image Sequence", "Alias Data Reference",
+            "URL Data Reference", "Unknown Handler"
+        ]);
+    }
+
+    #[test]
+    fn test_display_quicktime_handler_lists_every_field()
+    {
+        let hdlr = HandlerBox::parse(&hdlr_payload(b"mhlr", b"vide", b"\x0bApple Video"), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&hdlr),
+            "Version: 0\nComponent Type: 'mhlr' (QuickTime)\nHandler Type: 'vide' (Video Track)\nManufacturer: 'appl'\nName: \"Apple Video\"\n"
+        );
+    }
+
+    #[test]
+    fn test_display_iso_handler_omits_empty_fields()
+    {
+        let payload = [&[0; 8][..], b"soun", &[0; 12], b"\0"].concat();
+        let hdlr = HandlerBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&hdlr), "Version: 0\nHandler Type: 'soun' (Audio Track)\n");
+    }
+
+    #[test]
+    fn test_display_omits_manufacturer_without_alphanumerics()
+    {
+        let payload = [&[0; 8][..], b"soun", b"  ", &[0; 10], b"\0"].concat();
+        let hdlr = HandlerBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(hdlr.manufacturer, "  ");
+        assert_eq!(hdlr.to_string(), "Version: 0\nHandler Type: 'soun' (Audio Track)\n");
     }
 }

@@ -57,9 +57,11 @@ impl fmt::Display for UserTextFrame
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_parse_utf16_txxx_keeps_description_and_value()
@@ -68,5 +70,22 @@ mod tests
         let frame = UserTextFrame::parse(&data).unwrap();
         assert_eq!(frame.description, "A");
         assert_eq!(frame.value, "B");
+    }
+
+    #[test]
+    fn test_display_shows_description_and_value()
+    {
+        let frame = UserTextFrame::parse(b"\x03key\0value").unwrap();
+        assert_eq!(display_with_failures(&frame), "Encoding: UTF-8\nDescription: \"key\"\nValue: \"value\"\n");
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| UserTextFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(b""), "User text frame data is empty");
+        assert_eq!(error(b"\x04x"), "Unknown text encoding: 4");
+        assert_eq!(error(b"\x00"), "User text frame data too short");
+        assert_eq!(error(b"\x02\x00"), "UTF-16 data length must be even");
     }
 }

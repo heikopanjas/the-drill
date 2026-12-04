@@ -74,9 +74,11 @@ impl fmt::Display for TrackReferenceTypeBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_parse_track_ids_and_problems()
@@ -89,5 +91,26 @@ mod tests
 
         TrackReferenceTypeBox::parse(FourCc(*b"tmcd"), &[0, 0, 0, 0, 1], &mut problems).unwrap();
         assert_eq!(problems, ["1 trailing bytes do not form a whole track ID", "track ID 0 is not allowed in a track reference"]);
+    }
+
+    #[test]
+    fn test_reference_meanings_cover_known_types_and_fallback()
+    {
+        let codes =
+            [b"chap", b"hint", b"cdsc", b"font", b"hind", b"vdep", b"vplx", b"subt", b"thmb", b"auxl", b"tmcd", b"sync", b"forc", b"folw", b"scpt", b"ssrc", b"xyz "];
+        let meanings: Vec<&str> = codes.iter().map(|&&code| reference_meaning(&FourCc(code))).collect();
+        assert_eq!(meanings, [
+            "chapter track", "original media of a hint track", "track this metadata describes", "font track", "track this one depends on", "auxiliary depth video",
+            "auxiliary parallax video", "subtitle or caption track", "track this thumbnail track belongs to", "track this auxiliary track belongs to",
+            "timecode track", "track this one is synchronized with", "forced subtitle track", "subtitle track to follow", "transcript track",
+            "non-primary source track", "other reference"
+        ]);
+    }
+
+    #[test]
+    fn test_display_lists_reference_and_track_ids()
+    {
+        let hint = TrackReferenceTypeBox::parse(FourCc(*b"hint"), &[0, 0, 0, 1], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&hint), "Reference: 'hint' (original media of a hint track)\nTrack IDs: 1\n");
     }
 }

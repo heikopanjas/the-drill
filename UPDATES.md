@@ -4,6 +4,20 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-04 (v3.14.3, 100 percent coverage gate, 16:49 CET)
+
+- added a non-negotiable release gate: scripts/coverage.sh fails unless every line, region, function and branch of production code is covered (cargo-llvm-cov with branch coverage); build ci runs it on linux before the build job and the release workflow before building binaries; rust-toolchain.toml now installs llvm-tools
+- the gate measures the deterministic tests (unit, cli, readme examples); the proptest robustness tests are left out so the result never depends on random inputs
+- test code is not measured: src/test_fixtures.rs is ignored and every test module carries #[coverage(off)], because a passing test never takes its own assertion failure branches; production code never carries an exclusion
+- code that no input could reach was removed instead of excluded: ByteReader gained records, table and rest, src/record.rs adds infallible Record reads after the count check, BitReader gained fields and unpack and lost flag, box headers split with split_first_chunk, and the unused DissectorBuilder::new and Default are gone
+- can_handle moved to a DetectableDissector trait, since the unknown-format fallback is chosen when nothing is detected and never needed it
+- added failure injection to the fixtures (write_with_failures, display_with_failures, read_with_failures) so every error path after a write, flush, read or seek runs, with exact output assertions; about 285 new tests, including spec-derived id3v2 frame ids and a check that fuzz/isobmff.dict matches the box description table
+- fixed: the elst media rate is a 16.16 fixed-point value; it was decoded as an integer plus a signed fraction, so 2.5 showed as 1.50
+- changed only for truncated input: dac3, dec3 and avcC report the size of the whole fixed field group instead of the first missing field
+- fuzz/run.sh no longer fails on macOS for the id3v2 target, whose empty dictionary array bash 3.2 treated as unbound; a two-minute run of each target after the restructuring found no crash, timeout or out-of-memory
+- rationale: a hard gate keeps every decoder path and every diagnostic tested, and the dead paths it exposed were removed rather than hidden
+- version bump: 3.14.2 to 3.14.3 (PATCH - bug fix, internal restructuring and test tooling without new features)
+
 ### 2026-11-06 (v3.14.2, tested readme examples and capability matrix, 18:47 CET)
 
 - readme output examples are now produced by the binary: tests/readme.rs builds the example files, runs every command after an example marker and compares the output; README_UPDATE=1 refreshes them

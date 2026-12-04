@@ -93,9 +93,11 @@ impl fmt::Display for TrackHeaderBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds a complete tkhd payload with distinct non-zero field values
     fn tkhd_payload(version: u8) -> Vec<u8>
@@ -184,5 +186,19 @@ mod tests
         let mut problems = Vec::new();
         TrackHeaderBox::parse(&payload, &mut problems).unwrap();
         assert_eq!(problems, ["track_ID is 0, which is not a valid track ID"]);
+    }
+
+    #[test]
+    fn test_display_known_and_unknown_duration()
+    {
+        let known = TrackHeaderBox::parse(&tkhd_payload(0), &mut Vec::new()).unwrap();
+        let text = "Version: 0\nFlags: 0x000007 (Track enabled: true, In movie: true, In preview: true)\nCreation Time: 10 (Mac epoch)\nModification Time: 20 (Mac \
+                    epoch)\nTrack ID: 3\nDuration: 40 units\nLayer: -1\nAlternate Group: 2\nVolume: 1.00\nMatrix: identity\nWidth: 1920.00 pixels\nHeight: 1080.00 \
+                    pixels\n";
+        assert_eq!(display_with_failures(&known), text);
+        let mut payload = tkhd_payload(0);
+        payload[20..24].copy_from_slice(&[0xFF; 4]);
+        let unknown = TrackHeaderBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&unknown), text.replace("Duration: 40 units", "Duration: unknown (all bits set)"));
     }
 }

@@ -6,9 +6,10 @@ use crate::{
     Result,
     byte_reader::ByteReader,
     isobmff::{
-        fields::{FullBoxHeader, read_versioned_u64},
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
-    }
+        fields::FullBoxHeader,
+        table::{check_no_trailing_bytes, write_entries}
+    },
+    record::Record
 };
 
 /// One random access point of a track
@@ -32,9 +33,9 @@ pub struct TrackFragmentRandomAccessBox
 }
 
 /// Reads a big-endian unsigned integer of 1 to 4 bytes
-fn read_sized(reader: &mut ByteReader, len: usize) -> Result<u32>
+fn read_sized(record: &mut Record, len: usize) -> u32
 {
-    Ok(reader.bytes(len)?.iter().fold(0, |value, &byte| (value << 8) | u32::from(byte)))
+    (0..len).fold(0, |value, _| (value << 8) | u32::from(record.u8()))
 }
 
 impl TrackFragmentRandomAccessBox
@@ -63,19 +64,16 @@ impl TrackFragmentRandomAccessBox
         {
             8
         };
-        check_records_fit(&reader, u64::from(count) * (wide + traf_len + trun_len + sample_len) as u64, count)?;
-
-        let entries = (0..count)
-            .map(|_| {
-                Ok(RandomAccessEntry {
-                    time:          read_versioned_u64(&mut reader, version)?,
-                    moof_offset:   read_versioned_u64(&mut reader, version)?,
-                    traf_number:   read_sized(&mut reader, traf_len)?,
-                    trun_number:   read_sized(&mut reader, trun_len)?,
-                    sample_number: read_sized(&mut reader, sample_len)?
-                })
+        let entries: Vec<RandomAccessEntry> = reader
+            .records(count, wide + traf_len + trun_len + sample_len)?
+            .map(|mut record| RandomAccessEntry {
+                time:          record.versioned_u64(version),
+                moof_offset:   record.versioned_u64(version),
+                traf_number:   read_sized(&mut record, traf_len),
+                trun_number:   read_sized(&mut record, trun_len),
+                sample_number: read_sized(&mut record, sample_len)
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         check_no_trailing_bytes(&reader, problems);
         if entries.iter().any(|entry| entry.traf_number == 0 || entry.trun_number == 0 || entry.sample_number == 0)
         {
@@ -137,9 +135,23 @@ impl fmt::Display for MovieFragmentRandomAccessOffsetBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Version 1 tfra payload for track 3 with 1-byte traf, 2-byte trun and 3-byte sample numbers and the given entries
+    fn tfra_v1(entries: &[(u64, u64, u8, u16, u32)]) -> Vec<u8>
+    {
+        let mut payload = [&[1, 0, 0, 0, 0, 0, 0, 3][..], &[0, 0, 0, 0b0000_0110]].concat();
+        payload.extend((entries.len() as u32).to_be_bytes());
+        for &(time, moof_offset, traf, trun, sample) in entries
+        {
+            payload.extend([&time.to_be_bytes()[..], &moof_offset.to_be_bytes(), &[traf], &trun.to_be_bytes(), &sample.to_be_bytes()[1..]].concat());
+        }
+        payload
+    }
 
     #[test]
     fn test_tfra_variable_number_widths()
@@ -160,5 +172,53 @@ mod tests
     {
         assert_eq!(MovieFragmentRandomAccessOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 64], &mut Vec::new()).unwrap().mfra_size, 64);
         assert!(MovieFragmentRandomAccessOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_tfra_version_1_and_zero_numbers()
+    {
+        let mut problems = Vec::new();
+        let tfra = TrackFragmentRandomAccessBox::parse(&tfra_v1(&[(1 << 33, 0x1000, 1, 2, 0x10203)]), &mut problems).unwrap();
+        assert_eq!(tfra.entries, [RandomAccessEntry { time: 1 << 33, moof_offset: 0x1000, traf_number: 1, trun_number: 2, sample_number: 0x10203 }]);
+        assert!(problems.is_empty());
+
+        for (traf, trun, sample) in [(0, 1, 1), (1, 0, 1), (1, 1, 0)]
+        {
+            let mut problems = Vec::new();
+            TrackFragmentRandomAccessBox::parse(&tfra_v1(&[(0, 0, traf, trun, sample)]), &mut problems).unwrap();
+            assert_eq!(problems, ["traf, trun and sample numbers start at 1; an entry uses 0"]);
+        }
+    }
+
+    #[test]
+    fn test_tfra_truncated_payload_errors()
+    {
+        let payload = tfra_v1(&[(1, 2, 1, 1, 1)]);
+        for len in 0..payload.len()
+        {
+            assert!(TrackFragmentRandomAccessBox::parse(&payload[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+        assert_eq!(TrackFragmentRandomAccessBox::parse(&payload[..20], &mut Vec::new()).unwrap_err().to_string(), "1 entries need 22 bytes, but only 4 remain");
+    }
+
+    #[test]
+    fn test_tfra_display_lists_access_points()
+    {
+        let tfra = TrackFragmentRandomAccessBox::parse(&tfra_v1(&[(1000, 0x1000, 1, 2, 3)]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&tfra),
+            "Version: 1\nTrack ID: 3\nEntry Count: 1 random access points\n  [1] time 1000, moof at 0x00001000, traf 1, trun 2, sample 3\n"
+        );
+    }
+
+    #[test]
+    fn test_mfro_truncated_and_display()
+    {
+        for len in 0..8
+        {
+            assert!(MovieFragmentRandomAccessOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 64][..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+        let mfro = MovieFragmentRandomAccessOffsetBox::parse(&[0, 0, 0, 0, 0, 0, 0, 64], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&mfro), "Version: 0\nmfra Size: 64 bytes\n");
     }
 }

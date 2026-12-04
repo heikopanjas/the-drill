@@ -101,6 +101,7 @@ impl Default for Budget
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;

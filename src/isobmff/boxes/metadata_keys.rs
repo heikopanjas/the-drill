@@ -28,7 +28,7 @@ impl MetadataMeanBox
     {
         let mut reader = ByteReader::new(data);
         let version = FullBoxHeader::read(&mut reader, "mean", &[0])?.version;
-        let namespace = decode_utf8(reader.bytes(reader.remaining())?, "namespace", problems);
+        let namespace = decode_utf8(reader.rest(), "namespace", problems);
         Ok(MetadataMeanBox { version, namespace })
     }
 }
@@ -64,7 +64,7 @@ impl MetadataNameBox
     {
         let mut reader = ByteReader::new(data);
         let version = FullBoxHeader::read(&mut reader, "name", &[0])?.version;
-        let name = decode_utf8(reader.bytes(reader.remaining())?, "name", problems);
+        let name = decode_utf8(reader.rest(), "name", problems);
         Ok(MetadataNameBox { version, name })
     }
 }
@@ -80,10 +80,11 @@ impl fmt::Display for MetadataNameBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_parse_strings_and_problems()
@@ -106,5 +107,19 @@ mod tests
             assert!(MetadataNameBox::parse(&[0; 4][..len], &mut Vec::new()).is_err());
         }
         assert!(MetadataMeanBox::parse(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display_mean_lists_version_and_namespace()
+    {
+        let mean = MetadataMeanBox::parse(b"\0\0\0\0com.apple.iTunes", &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&mean), "Version: 0\nNamespace: com.apple.iTunes\n");
+    }
+
+    #[test]
+    fn test_display_name_lists_version_and_name()
+    {
+        let name = MetadataNameBox::parse(b"\0\0\0\0iTunSMPB", &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&name), "Version: 0\nName: iTunSMPB\n");
     }
 }

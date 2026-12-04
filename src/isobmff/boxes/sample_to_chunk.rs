@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     Result,
-    isobmff::table::{check_no_trailing_bytes, read_table_header, write_entries}
+    isobmff::table::{check_no_trailing_bytes, read_table, write_entries}
 };
 
 /// One sample-to-chunk entry: from `first_chunk` on, every chunk holds `samples_per_chunk` samples
@@ -34,12 +34,14 @@ impl SampleToChunkBox
     /// Returns an error if the declared entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "stsc", &[0], |_| 12)?;
-        let entries = (0..count)
-            .map(|_| {
-                Ok(SampleToChunkEntry { first_chunk: reader.u32()?, samples_per_chunk: reader.u32()?, sample_description_index: reader.u32()? })
+        let (header, records, reader) = read_table(data, "stsc", &[0], |_| 12)?;
+        let entries: Vec<SampleToChunkEntry> = records
+            .map(|mut record| SampleToChunkEntry {
+                first_chunk:              record.u32(),
+                samples_per_chunk:        record.u32(),
+                sample_description_index: record.u32()
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         check_no_trailing_bytes(&reader, problems);
 
         if entries.first().is_some_and(|entry| entry.first_chunk != 1)
@@ -86,9 +88,11 @@ impl fmt::Display for SampleToChunkBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds an stsc payload from (first chunk, samples per chunk, description index) entries
     fn stsc_payload(entries: &[(u32, u32, u32)]) -> Vec<u8>
@@ -129,5 +133,12 @@ mod tests
         {
             assert!(SampleToChunkBox::parse(&payload[..len], &mut Vec::new()).is_err());
         }
+    }
+
+    #[test]
+    fn test_display_lists_entries()
+    {
+        let stsc = SampleToChunkBox::parse(&stsc_payload(&[(1, 10, 1)]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&stsc), "Version: 0\nEntry Count: 1 sample-to-chunk entries\n  [1] from chunk 1: 10 samples per chunk, description 1\n");
     }
 }

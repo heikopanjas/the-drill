@@ -61,3 +61,29 @@ impl fmt::Display for UserUrlFrame
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    #[test]
+    fn test_parse_utf16_description_and_iso_url()
+    {
+        let frame = UserUrlFrame::parse(b"\x02\x00h\x00i\x00\x00https://example.com/\xE9").unwrap();
+        assert_eq!(frame.encoding, TextEncoding::Utf16Be);
+        assert_eq!(display_with_failures(&frame), "Encoding: UTF-16BE\nDescription: \"hi\"\nURL: \"https://example.com/\u{e9}\"\n");
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| UserUrlFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(b""), "User URL frame data is empty");
+        assert_eq!(error(b"\x04x"), "Unknown text encoding: 4");
+        assert_eq!(error(b"\x00"), "User URL frame data too short");
+        assert_eq!(error(b"\x02\x00"), "UTF-16 data length must be even");
+    }
+}

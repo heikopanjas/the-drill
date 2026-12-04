@@ -585,9 +585,28 @@ cargo clippy --all-targets -- -D warnings
 ### Toolchain
 
 The project builds with the nightly toolchain pinned in `rust-toolchain.toml`, because `.rustfmt.toml`
-uses unstable rustfmt options; rustup installs it automatically. CI runs formatting, strict Clippy and
-all tests on Linux, Windows and macOS for every push to `main`, `develop` and `feature/**` branches;
-release tags additionally must match the `Cargo.toml` version.
+uses unstable rustfmt options and the coverage gate needs branch coverage; rustup installs it automatically.
+CI runs formatting, strict Clippy and all tests on Linux, Windows and macOS, and the coverage gate on Linux,
+for every push to `main`, `develop` and `feature/**` branches; release tags additionally must match the
+`Cargo.toml` version and pass the same gates.
+
+### Coverage
+
+Every line, region, function and branch of the production code must be covered by tests. The gate needs
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (`cargo install cargo-llvm-cov`) and `jq`:
+
+```bash
+# Fails unless coverage is 100%, listing the files with uncovered lines
+scripts/coverage.sh
+
+# Also write an HTML report to target/llvm-cov/html
+scripts/coverage.sh --html
+```
+
+The gate measures the deterministic tests: unit tests, the CLI tests and the README examples. The
+property-based robustness tests draw random inputs and are left out, so the result never depends on a seed.
+Test modules (`#[coverage(off)]`) and the shared fixture builders in `src/test_fixtures.rs` are test code
+and not measured. Code that no input can reach is removed instead of excluded.
 
 ### Fuzzing
 

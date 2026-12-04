@@ -8,24 +8,18 @@ use crate::{
     isobmff::{
         boxes::item_info::read_item_id,
         fields::FullBoxHeader,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
-/// Reads an unsigned field of `size` bytes: 0 (absent, read as 0), 4 or 8
-fn read_sized(reader: &mut ByteReader, size: u8) -> Result<u64>
+/// Decodes a big-endian unsigned field of 0 (absent, read as 0), 4 or 8 bytes
+fn be_value(bytes: &[u8]) -> u64
 {
-    match size
-    {
-        | 0 => Ok(0),
-        | 4 => reader.u32().map(u64::from),
-        | 8 => reader.u64(),
-        | _ => Err(anyhow!("field size {} is invalid; 0, 4 or 8 bytes are allowed", size))
-    }
+    bytes.iter().fold(0, |value, &byte| value << 8 | u64::from(byte))
 }
 
 /// One contiguous piece of an item
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ItemExtent
 {
     /// Index of the item the extent refers to (construction method 2)
@@ -115,24 +109,31 @@ impl ItemLocationBox
                     (u16::from_be_bytes(reader.array()?) & 0x0F) as u8
                 };
                 let data_reference_index = u16::from_be_bytes(reader.array()?);
-                let base_offset = read_sized(&mut reader, base_offset_size)?;
+                let base_offset = be_value(reader.bytes(usize::from(base_offset_size))?);
                 let extent_count = u16::from_be_bytes(reader.array()?);
-                let extent_len = u64::from(index_size) + u64::from(offset_size) + u64::from(length_size);
-                // Extents without fields all mean the whole source, so more than one cannot be meaningful
-                if extent_len == 0 && extent_count > 1
+                let extent_len = usize::from(index_size) + usize::from(offset_size) + usize::from(length_size);
+                let extents = if extent_len > 0
                 {
-                    return Err(anyhow!("item {} declares {} extents without offset or length fields", item_id, extent_count));
-                }
-                check_records_fit(&reader, u64::from(extent_count) * extent_len, u32::from(extent_count))?;
-                let extents = (0..extent_count)
-                    .map(|_| {
-                        Ok(ItemExtent {
-                            index:  read_sized(&mut reader, index_size)?,
-                            offset: read_sized(&mut reader, offset_size)?,
-                            length: read_sized(&mut reader, length_size)?
+                    let table = reader.table(u64::from(extent_count) * extent_len as u64, u32::from(extent_count))?;
+                    table
+                        .chunks_exact(extent_len)
+                        .map(|extent| {
+                            let (index, fields) = extent.split_at(usize::from(index_size));
+                            let (offset, length) = fields.split_at(usize::from(offset_size));
+                            ItemExtent { index: be_value(index), offset: be_value(offset), length: be_value(length) }
                         })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                        .collect()
+                }
+                else if extent_count <= 1
+                {
+                    // An extent without fields means the whole source
+                    vec![ItemExtent::default(); usize::from(extent_count)]
+                }
+                else
+                {
+                    // Extents without fields all mean the whole source, so more than one cannot be meaningful
+                    return Err(anyhow!("item {} declares {} extents without offset or length fields", item_id, extent_count));
+                };
                 Ok(ItemLocation { item_id, construction_method, data_reference_index, base_offset, extents })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -168,9 +169,11 @@ impl fmt::Display for ItemLocationBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_version_widths()
@@ -207,5 +210,55 @@ mod tests
         let mut problems = Vec::new();
         ItemLocationBox::parse(&[1, 0, 0, 0, 0x00, 0x00, 0, 1, 0, 1, 0, 3, 0, 0, 0, 0], &mut problems).unwrap();
         assert_eq!(problems, ["item 1 uses construction method 3; only 0, 1 and 2 are defined"]);
+    }
+
+    /// Version 1 payload with 4-byte fields: item 1 in idat at base 8, item 2 built from item 1
+    fn two_items() -> Vec<u8>
+    {
+        let item = |id: u8, method: u8, base: u8| [&[0, id, 0, method, 0, 0, 0, 0, 0, base, 0, 1][..], &[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3]].concat();
+        [&[1, 0, 0, 0, 0x44, 0x44, 0, 2][..], &item(1, 1, 8), &item(2, 2, 0)].concat()
+    }
+
+    #[test]
+    fn test_truncated_items_are_errors()
+    {
+        let payload = two_items();
+        for len in 0..payload.len()
+        {
+            assert!(ItemLocationBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+        let error = ItemLocationBox::parse(&payload[..payload.len() - 1], &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "1 entries need 12 bytes, but only 11 remain");
+    }
+
+    #[test]
+    fn test_extent_without_fields_means_whole_source()
+    {
+        let iloc = ItemLocationBox::parse(&[0, 0, 0, 0, 0x00, 0x00, 0, 2, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0], &mut Vec::new()).unwrap();
+        assert_eq!(iloc.items[0].extents, [ItemExtent::default()]);
+        assert!(iloc.items[1].extents.is_empty());
+        let error = ItemLocationBox::parse(&[0, 0, 0, 0, 0x00, 0x00, 0, 1, 0, 1, 0, 0, 0, 2], &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "item 1 declares 2 extents without offset or length fields");
+    }
+
+    #[test]
+    fn test_display_names_construction_methods()
+    {
+        let mut problems = Vec::new();
+        let mut payload = two_items();
+        payload.extend([0, 3, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0]);
+        payload[7] = 3;
+        let iloc = ItemLocationBox::parse(&payload, &mut problems).unwrap();
+        assert_eq!(problems, ["item 3 uses construction method 7; only 0, 1 and 2 are defined"]);
+        let v0 = ItemLocationBox::parse(&[0, 0, 0, 0, 0x44, 0x00, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0x01, 0, 0, 0, 0, 100], &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&iloc),
+            "Version: 1\nField Sizes: offset 4, length 4, base offset 4, index 4 bytes\nItem Count: 3\n\x20 [1] item 1: idat (method 1), extents 0xA+3\n  [2] item \
+             2: items (method 2), extents 0x2+3\n\x20 [3] item 3: reserved (method 7), extents \n"
+        );
+        assert_eq!(
+            display_with_failures(&v0),
+            "Version: 0\nField Sizes: offset 4, length 4, base offset 0, index 0 bytes\nItem Count: 1\n  [1] item 1: file (method 0), extents 0x100+100\n"
+        );
     }
 }

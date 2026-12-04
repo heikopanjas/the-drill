@@ -199,9 +199,11 @@ impl fmt::Display for HevcConfigurationBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds a Main 10, level 4.1 record with VPS, SPS and PPS arrays, followed by `tail`
     fn record(reserved: u8, tail: &[u8]) -> Vec<u8>
@@ -236,5 +238,69 @@ mod tests
         let good = record(0, &[]);
         assert!(HevcConfigurationBox::parse(&good[..good.len() - 1], &mut Vec::new()).is_err());
         assert!(HevcConfigurationBox::parse(&[0; 23], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_truncated_record_is_an_error()
+    {
+        let data = record(0, &[]);
+        for len in 0..data.len()
+        {
+            let error = HevcConfigurationBox::parse(&data[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_every_reserved_field_is_checked()
+    {
+        for (index, value) in [(13, 0x70), (15, 0x7C), (16, 0x7D), (17, 0x7A), (18, 0x7A)]
+        {
+            let mut data = record(0, &[]);
+            data[index] = value;
+            let mut problems = Vec::new();
+            HevcConfigurationBox::parse(&data, &mut problems).unwrap();
+            assert_eq!(problems, ["reserved bits of the configuration record are not all set to 1"], "{}", index);
+        }
+    }
+
+    #[test]
+    fn test_display_lists_fields_and_arrays()
+    {
+        let mut data = record(1, &[]);
+        data[1] = 0x41;
+        data[21] = 0x5D;
+        data[22] = 2;
+        let data = [&data[..23], &[0x27, 0, 0], &[0x20, 0, 1, 0, 2, 0x40, 1]].concat();
+        let hvcc = HevcConfigurationBox::parse(&data, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&hvcc),
+            "Configuration Version: 1\nProfile: Main (1), profile space 1\nProfile Compatibility: 0x20000000\nConstraint Flags: 0x900000000000\nLevel: 4.1 (123), \
+             Main tier\nChroma Format: 4:2:0 (1)\nBit Depth: luma 10, chroma 10\nMin Spatial Segmentation: 0, parallelism type 1\nAverage Frame Rate: 0 frames per \
+             256 s, constant frame rate 1\nTemporal Layers: 3, temporal ID nested: true\nNAL Unit Length Size: 2 bytes\nNAL Units 39 (prefix SEI, incomplete): \
+             0\nNAL Units 32 (VPS, incomplete): 1 (2 bytes)\n"
+        );
+    }
+
+    #[test]
+    fn test_profile_and_nal_unit_type_names()
+    {
+        let mut data = record(0, &[]);
+        let profiles: Vec<&str> = (0..32u8)
+            .map(|profile| {
+                data[1] = profile;
+                HevcConfigurationBox::parse(&data, &mut Vec::new()).unwrap().profile_name()
+            })
+            .collect();
+        assert_eq!(&profiles[..4], ["unknown", "Main", "Main 10", "Main Still Picture"]);
+        assert_eq!(&profiles[4..8], ["Format Range Extensions", "High Throughput", "Multiview Main", "Scalable Main"]);
+        assert_eq!(&profiles[8..12], [
+            "3D Main", "Screen Content Coding Extensions", "Scalable Format Range Extensions", "High Throughput Screen Content Coding Extensions"
+        ]);
+        assert_eq!((profiles[12], profiles[31]), ("unknown", "unknown"));
+
+        let types: Vec<&str> = (0..=u8::MAX).map(nal_unit_type_name).collect();
+        assert_eq!((types[32], types[33], types[34], types[39], types[40]), ("VPS", "SPS", "PPS", "prefix SEI", "suffix SEI"));
+        assert_eq!(types.iter().filter(|name| **name == "other").count(), 251);
     }
 }

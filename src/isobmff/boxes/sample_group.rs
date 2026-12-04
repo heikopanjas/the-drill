@@ -8,7 +8,7 @@ use crate::{
     isobmff::{
         fields::{FullBoxHeader, format_uuid},
         fourcc::FourCc,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
@@ -57,8 +57,7 @@ impl SampleToGroupBox
             None
         };
         let count = reader.u32()?;
-        check_records_fit(&reader, u64::from(count) * 8, count)?;
-        let runs = (0..count).map(|_| Ok(SampleGroupRun { sample_count: reader.u32()?, group_description_index: reader.u32()? })).collect::<Result<Vec<_>>>()?;
+        let runs = reader.records(count, 8)?.map(|mut record| SampleGroupRun { sample_count: record.u32(), group_description_index: record.u32() }).collect();
         check_no_trailing_bytes(&reader, problems);
         Ok(SampleToGroupBox { version, grouping_type, grouping_param, runs })
     }
@@ -286,14 +285,13 @@ impl SampleGroupDescriptionBox
             // Without a known length, version 0 and 2 descriptions other than seig cannot be delimited
             | (0 | 2 | 3, None) if grouping_type != b"seig" =>
             {
-                reader.skip(reader.remaining())?;
+                reader.rest();
                 Vec::new()
             }
             | _ =>
             {
                 // Every description is at least one byte, or four for the explicit lengths of version 1
-                check_records_fit(
-                    &reader,
+                reader.check_records_fit(
                     u64::from(entry_count) *
                         if fixed.is_none() == true && version == 1
                         {
@@ -361,9 +359,33 @@ impl fmt::Display for SampleGroupDescriptionBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Builds an sgpd payload from its version, grouping type, the version-specific field and what follows the count
+    fn sgpd_payload(version: u8, grouping_type: &[u8; 4], version_field: Option<u32>, entry_count: u32, rest: &[u8]) -> Vec<u8>
+    {
+        let mut payload = [&[version, 0, 0, 0][..], grouping_type].concat();
+        payload.extend(version_field.iter().flat_map(|value| value.to_be_bytes()));
+        payload.extend(entry_count.to_be_bytes());
+        payload.extend(rest);
+        payload
+    }
+
+    /// Returns a seig description with the given protection, IV size and constant IV
+    fn seig(pattern: u8, is_protected: u8, iv_size: u8, constant_iv: &[u8]) -> Vec<u8>
+    {
+        let mut description = [&[0, pattern, is_protected, iv_size][..], &[0x11; 16]].concat();
+        if constant_iv.is_empty() == false
+        {
+            description.push(constant_iv.len() as u8);
+            description.extend(constant_iv);
+        }
+        description
+    }
 
     #[test]
     fn test_sbgp_versions()
@@ -411,5 +433,127 @@ mod tests
 
         assert!(SampleGroupDescriptionBox::parse(&[&[1, 0, 0, 0][..], b"roll", &[0, 0, 0, 3, 0, 0, 0, 1, 0xFF, 0xFF, 0]].concat(), &mut Vec::new()).is_err());
         assert!(SampleGroupDescriptionBox::parse(&[&[0, 0, 0, 0][..], b"roll", &[0xFF, 0xFF, 0xFF, 0xFF]].concat(), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_sbgp_truncated_payload_errors()
+    {
+        let payload = [&[1, 0, 0, 0][..], b"roll", &[0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 1]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(SampleToGroupBox::parse(&payload[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_sbgp_display_names_groups()
+    {
+        let v1 = SampleToGroupBox::parse(
+            &[&[1, 0, 0, 0][..], b"roll", &[0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1]].concat(),
+            &mut Vec::new()
+        )
+        .unwrap();
+        assert_eq!(
+            display_with_failures(&v1),
+            "Version: 1\nGrouping Type: 'roll'\nGrouping Type Parameter: 9\nEntry Count: 2, covering 8 samples\n  [1] 5 samples in no group\n  [2] 3 samples in \
+             group 1\n"
+        );
+        let v0 = SampleToGroupBox::parse(&[&[0, 0, 0, 0][..], b"rap ", &[0, 0, 0, 0]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&v0), "Version: 0\nGrouping Type: 'rap '\nEntry Count: 0, covering 0 samples\n");
+    }
+
+    #[test]
+    fn test_truncated_descriptions_error()
+    {
+        let descriptions: [(&[u8; 4], Vec<u8>); 6] = [
+            (b"roll", vec![0, 1]),
+            (b"rap ", vec![0x81]),
+            (b"sync", vec![0x14]),
+            (b"tele", vec![0x80]),
+            (b"seig", seig(0, 1, 8, &[])),
+            (b"seig", seig(0, 1, 0, &[1, 2]))
+        ];
+        for (grouping_type, description) in descriptions
+        {
+            let grouping_type = FourCc(*grouping_type);
+            assert!(SampleGroupEntry::parse(&grouping_type, &description).is_ok());
+            for len in 0..description.len()
+            {
+                assert!(SampleGroupEntry::parse(&grouping_type, &description[..len]).is_err(), "'{}' length {}", grouping_type, len);
+            }
+        }
+        assert_eq!(SampleGroupEntry::parse(&FourCc(*b"sync"), &[1, 2]).unwrap_err().to_string(), "'sync' group description has 1 bytes after its fields");
+    }
+
+    #[test]
+    fn test_descriptions_decode_and_display()
+    {
+        let cases: [(&[u8; 4], Vec<u8>, &str); 9] = [
+            (b"roll", vec![0xFF, 0xFE], "roll distance -2"),
+            (b"rap ", vec![0x83], "random access point, 3 leading samples"),
+            (b"rap ", vec![0x00], "random access point, leading samples unknown"),
+            (b"sync", vec![0xD4], "sync samples of NAL unit type 20"),
+            (b"tele", vec![0x80], "temporal level, independently decodable: true"),
+            (b"seig", seig(0, 0, 0, &[]), "encryption: protected false, IV size 0, key ID 11111111-1111-1111-1111-111111111111"),
+            (b"seig", seig(0x19, 1, 8, &[]), "encryption: protected true, IV size 8, key ID 11111111-1111-1111-1111-111111111111, pattern 1:9"),
+            (b"seig", seig(0, 1, 0, &[0xAB; 8]), "encryption: protected true, IV size 0, key ID 11111111-1111-1111-1111-111111111111, constant IV of 8 bytes"),
+            (b"abcd", vec![1, 2, 3], "3 bytes (not decoded)")
+        ];
+        for (grouping_type, description, expected) in cases
+        {
+            let entry = SampleGroupEntry::parse(&FourCc(*grouping_type), &description).unwrap();
+            assert_eq!(display_with_failures(&entry), expected);
+        }
+    }
+
+    #[test]
+    fn test_sgpd_truncated_payload_errors()
+    {
+        let payloads = [
+            sgpd_payload(1, b"roll", Some(2), 1, &[0, 1]),
+            sgpd_payload(1, b"abcd", Some(0), 2, &[0, 0, 0, 1, 7, 0, 0, 0, 1, 8]),
+            sgpd_payload(0, b"seig", None, 1, &seig(0, 1, 8, &[])),
+            sgpd_payload(2, b"roll", Some(1), 1, &[0, 1]),
+            sgpd_payload(0, b"seig", None, 1, &seig(0, 1, 0, &[1, 2])),
+            sgpd_payload(3, b"seig", Some(1), 1, &seig(0, 0, 0, &[]))
+        ];
+        for payload in payloads
+        {
+            assert!(SampleGroupDescriptionBox::parse(&payload, &mut Vec::new()).is_ok());
+            for len in 0..payload.len()
+            {
+                assert!(SampleGroupDescriptionBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{:?} length {}", payload, len);
+            }
+        }
+    }
+
+    #[test]
+    fn test_sgpd_skips_undelimited_descriptions()
+    {
+        let mut problems = Vec::new();
+        let opaque = SampleGroupDescriptionBox::parse(&sgpd_payload(0, b"abcd", None, 2, &[1, 2, 3]), &mut problems).unwrap();
+        assert_eq!((opaque.entry_count, opaque.entries.len()), (2, 0));
+        assert!(problems.is_empty());
+        assert_eq!(
+            display_with_failures(&opaque),
+            "Version: 0\nGrouping Type: 'abcd'\nEntry Count: 2\nDescriptions: not decoded; version 0 does not store their length\n"
+        );
+
+        // Versions 2 and 3 store a default description index, but no description length either
+        for version in [2, 3]
+        {
+            let opaque = SampleGroupDescriptionBox::parse(&sgpd_payload(version, b"abcd", Some(1), 2, &[1, 2, 3]), &mut problems).unwrap();
+            assert_eq!((opaque.entry_count, opaque.entries.len()), (2, 0));
+        }
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn test_sgpd_display_default_group_and_descriptions()
+    {
+        let sgpd = SampleGroupDescriptionBox::parse(&sgpd_payload(2, b"roll", Some(1), 1, &[0, 1]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&sgpd), "Version: 2\nGrouping Type: 'roll'\nDefault Group: 1\nEntry Count: 1\n  [1] roll distance 1\n");
+        let empty = SampleGroupDescriptionBox::parse(&sgpd_payload(2, b"abcd", Some(0), 0, &[]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&empty), "Version: 2\nGrouping Type: 'abcd'\nEntry Count: 0\n");
     }
 }

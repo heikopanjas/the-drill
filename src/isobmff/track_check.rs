@@ -248,13 +248,16 @@ impl<'a> SampleTables<'a>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
 
+    use super::*;
     use crate::{
         cli::DissectOptions,
         dissect::dissect_source,
+        isobmff::fourcc::FourCc,
         test_fixtures::{ftyp, full_box_payload, isobmff_box, visual_sample_entry}
     };
 
@@ -299,6 +302,11 @@ mod tests
     fn test_consistent_tables_have_no_findings()
     {
         assert!(messages(&consistent_tables()).is_empty(), "{:?}", messages(&consistent_tables()));
+
+        // Children without decoded content, such as free space, are not tables
+        let mut tables = consistent_tables();
+        tables.push(isobmff_box(b"free", &[0; 4]));
+        assert!(messages(&tables).is_empty(), "{:?}", messages(&tables));
     }
 
     #[test]
@@ -363,5 +371,76 @@ mod tests
         let findings = messages(&with(4, table(b"stco", 0, 2, &[0, 0x10_0000])));
         assert_eq!(findings.len(), 1);
         assert!(findings[0].starts_with("stbl: chunk offset 0x00100000 lies beyond the end of the"), "{:?}", findings);
+    }
+
+    /// Returns `consistent_tables` followed by `extras`, without the `stts` when `with_durations` is false
+    fn tables_with(with_durations: bool, extras: &[Vec<u8>]) -> Vec<Vec<u8>>
+    {
+        let mut tables = consistent_tables();
+        if with_durations == false
+        {
+            tables.remove(1);
+        }
+        tables.extend_from_slice(extras);
+        tables
+    }
+
+    /// Builds an `stdp` with `samples` priorities
+    fn stdp(samples: usize) -> Vec<u8>
+    {
+        isobmff_box(b"stdp", &full_box_payload(0, 0, &vec![0; samples * 2]))
+    }
+
+    /// Builds a `padb` for `samples` samples
+    fn padb(samples: u32) -> Vec<u8>
+    {
+        isobmff_box(b"padb", &full_box_payload(0, 0, &[&samples.to_be_bytes()[..], &vec![0; samples.div_ceil(2) as usize]].concat()))
+    }
+
+    /// Builds a version 0 `subs` with one entry for sample `sample_delta` and no subsamples
+    fn subs(sample_delta: u32) -> Vec<u8>
+    {
+        isobmff_box(b"subs", &full_box_payload(0, 0, &[&[0, 0, 0, 1][..], &sample_delta.to_be_bytes(), &[0, 0]].concat()))
+    }
+
+    /// Builds an `sbgp` of type `roll` with one run of `count` samples in group `index`
+    fn sbgp(count: u32, index: u32) -> Vec<u8>
+    {
+        isobmff_box(b"sbgp", &full_box_payload(0, 0, &[&b"roll"[..], &1u32.to_be_bytes(), &count.to_be_bytes(), &index.to_be_bytes()].concat()))
+    }
+
+    #[test]
+    fn test_extra_tables_within_the_samples_have_no_findings()
+    {
+        let ctts = table(b"ctts", 0, 1, &[4, 0]);
+        let tables = tables_with(true, &[ctts, stdp(4), padb(4), table(b"stsh", 0, 1, &[2, 1]), subs(4), sbgp(4, 0)]);
+        assert!(messages(&tables).is_empty(), "{:?}", messages(&tables));
+    }
+
+    #[test]
+    fn test_extra_tables_beyond_the_samples_are_reported()
+    {
+        let tables = tables_with(false, &[stdp(3), padb(5), table(b"stsh", 0, 2, &[2, 1, 3, 9]), subs(5), sbgp(4, 0x1_0001)]);
+        assert_eq!(messages(&tables), [
+            "stbl: stdp describes 3 samples, but there are 4", "stbl: padb describes 5 samples, but there are 4",
+            "stbl: stsh pairs samples 3 and 9, but there are only 4 samples", "stbl: subs refers to sample 5, but there are only 4 samples",
+            "stbl: sbgp 'roll' refers to group description 65537, which does not exist"
+        ]);
+        assert_eq!(messages(&tables_with(true, &[table(b"stsh", 0, 1, &[9, 1])])), ["stbl: stsh pairs samples 9 and 1, but there are only 4 samples"]);
+    }
+
+    #[test]
+    fn test_undecoded_track_references_are_not_checked()
+    {
+        let mut tref = IsobmffBox::new(0, FourCc(*b"tref"), None, 16, 8);
+        tref.children.push(IsobmffBox::new(8, FourCc(*b"chap"), None, 8, 8));
+        let mut trak = IsobmffBox::new(0, FourCc(*b"trak"), None, 24, 8);
+        trak.children.push(tref);
+        let mut moov = IsobmffBox::new(0, FourCc(*b"moov"), None, 32, 8);
+        moov.children.push(trak);
+
+        let mut report = DissectReport::default();
+        check_track_references(&[moov], &mut report);
+        assert!(report.diagnostics().is_empty());
     }
 }

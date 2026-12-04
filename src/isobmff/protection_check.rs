@@ -248,15 +248,19 @@ impl<'a> SampleSizes<'a>
         let default = tfhd.default_sample_size.or(trex_default);
         let size_of = move |index: usize| {
             let mut local = index as u64;
-            for trun in &runs
-            {
-                if local < u64::from(trun.sample_count)
-                {
-                    return trun.size_of(local as usize, default);
-                }
-                local -= u64::from(trun.sample_count);
-            }
-            None
+            runs.iter()
+                .find_map(|trun| {
+                    if local < u64::from(trun.sample_count)
+                    {
+                        Some(trun.size_of(local as usize, default))
+                    }
+                    else
+                    {
+                        local -= u64::from(trun.sample_count);
+                        None
+                    }
+                })
+                .flatten()
         };
         SampleSizes { count, size_of: Box::new(size_of) }
     }
@@ -359,6 +363,7 @@ fn check_offset(saio: &SampleAuxInfoOffsetsBox, target: u64, senc_box: &IsobmffB
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
@@ -366,8 +371,9 @@ mod tests
     use crate::{
         cli::DissectOptions,
         dissect::dissect_source,
-        isobmff::content::IsobmffContent,
-        test_fixtures::{ftyp, full_box_payload, isobmff_box, sample_protected_fragment}
+        dissection::DissectedFormat,
+        isobmff::{r#box::IsobmffBox, content::IsobmffContent},
+        test_fixtures::{ftyp, full_box_payload, isobmff_box, read_with_failures, sample_protected_fragment, tkhd_fields, visual_sample_entry}
     };
 
     /// Dissects `bytes` and returns the diagnostic messages
@@ -417,5 +423,188 @@ mod tests
         let tfhd = isobmff_box(b"tfhd", &full_box_payload(0, 0x02_0000, &[0, 0, 0, 1]));
         let bytes = [ftyp(), isobmff_box(b"moof", &isobmff_box(b"traf", &[tfhd, senc].concat()))].concat();
         assert!(messages(bytes).is_empty());
+    }
+
+    /// Builds a `tenc` payload for protected samples with `iv_size`-byte IVs, or an 8-byte constant IV when `iv_size` is 0
+    fn tenc(iv_size: u8) -> Vec<u8>
+    {
+        let constant_iv: &[u8] = if iv_size == 0
+        {
+            &[8, 0, 0, 0, 0, 0, 0, 0, 0]
+        }
+        else
+        {
+            &[]
+        };
+        full_box_payload(0, 0, &[&[0, 0, 1, iv_size][..], &[0x11; 16], constant_iv].concat())
+    }
+
+    /// Builds video track 1, protected by the `tenc` payload `tenc`, with `stbl` children after its `stsd`
+    fn protected_trak(tenc: &[u8], stbl: &[u8]) -> Vec<u8>
+    {
+        let sinf = isobmff_box(b"sinf", &[isobmff_box(b"frma", b"avc1"), isobmff_box(b"schi", &isobmff_box(b"tenc", tenc))].concat());
+        let stsd = isobmff_box(b"stsd", &full_box_payload(0, 0, &[&1u32.to_be_bytes()[..], &visual_sample_entry(b"encv", &sinf)].concat()));
+        let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"vide", &[0; 12], b"\0"].concat()));
+        let mdia = isobmff_box(b"mdia", &[hdlr, isobmff_box(b"minf", &isobmff_box(b"stbl", &[&stsd[..], stbl].concat()))].concat());
+        isobmff_box(b"trak", &[isobmff_box(b"tkhd", &full_box_payload(0, 3, &tkhd_fields(1))), mdia].concat())
+    }
+
+    /// Builds a progressive file whose only track uses `iv_size`-byte IVs and has the `stbl` children `stbl`
+    fn protected_movie(iv_size: u8, stbl: &[u8]) -> Vec<u8>
+    {
+        [ftyp(), isobmff_box(b"moov", &protected_trak(&tenc(iv_size), stbl))].concat()
+    }
+
+    /// Builds a `senc` box with `flags` and `records` for `count` samples
+    fn senc(flags: u32, count: u32, records: &[u8]) -> Vec<u8>
+    {
+        isobmff_box(b"senc", &full_box_payload(0, flags, &[&count.to_be_bytes()[..], records].concat()))
+    }
+
+    /// Builds one `senc` record: an 8-byte IV and one subsample of 2 clear and `protected` bytes
+    fn record(protected: u32) -> Vec<u8>
+    {
+        [&[0xAA; 8][..], &[0, 1, 0, 2], &protected.to_be_bytes()].concat()
+    }
+
+    /// Builds a box of `box_type` with a version 0 FullBox header and the 32-bit `fields`
+    fn fields_box(box_type: &[u8; 4], flags: u32, fields: &[u32]) -> Vec<u8>
+    {
+        isobmff_box(box_type, &full_box_payload(0, flags, &fields.iter().flat_map(|field| field.to_be_bytes()).collect::<Vec<_>>()))
+    }
+
+    /// Returns the diagnostics of `bytes` that concern `senc`, `saiz` or `saio` boxes
+    fn protection_messages(bytes: Vec<u8>) -> Vec<String>
+    {
+        messages(bytes).into_iter().filter(|message| ["/senc:", "/saiz:", "/saio:"].iter().any(|name| message.contains(name))).collect()
+    }
+
+    /// Returns the first `senc` content below `boxes`, depth first
+    fn find_senc(boxes: &[IsobmffBox]) -> Option<&crate::isobmff::content::SampleEncryptionBox>
+    {
+        boxes.iter().find_map(|child| match &child.content
+        {
+            | Some(IsobmffContent::SampleEncryption(senc)) => Some(senc),
+            | _ => find_senc(&child.children)
+        })
+    }
+
+    #[test]
+    fn test_movie_subsamples_are_checked_against_table_sizes()
+    {
+        let stbl = [fields_box(b"stsz", 0, &[0, 2, 10, 12]), senc(2, 2, &[record(8), record(8)].concat())].concat();
+        let expected = ["moov/trak/mdia/minf/stbl/senc: subsamples of sample 2 cover 10 bytes, but the sample has 12"];
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), expected);
+    }
+
+    #[test]
+    fn test_read_failures_while_decoding_movie_records_are_errors()
+    {
+        let stbl = [fields_box(b"stsz", 0, &[10, 2]), senc(2, 2, &[record(8), record(8)].concat())].concat();
+        let dissection = read_with_failures(&protected_movie(8, &stbl), |source| dissect_source(source, &DissectOptions::ALL));
+        let DissectedFormat::Isobmff(boxes) = &dissection.format
+        else
+        {
+            panic!("ISOBMFF expected");
+        };
+        assert_eq!(find_senc(boxes).map(|senc| (senc.iv_size, senc.samples.len())), Some((Some(8), 2)));
+    }
+
+    #[test]
+    fn test_movie_sample_count_mismatch_is_reported()
+    {
+        let stbl = [fields_box(b"stsz", 0, &[10, 3]), senc(2, 2, &[record(8), record(8)].concat())].concat();
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), ["moov/trak/mdia/minf/stbl/senc: senc lists 2 samples, but the track has 3"]);
+    }
+
+    #[test]
+    fn test_saiz_sample_count_mismatch_is_reported()
+    {
+        let saiz = isobmff_box(b"saiz", &full_box_payload(0, 0, &[16, 0, 0, 0, 3]));
+        let saio = fields_box(b"saio", 0, &[2, 0, 16]);
+        let stbl = [fields_box(b"stsz", 0, &[10, 2]), senc(2, 2, &[record(8), record(8)].concat()), saiz, saio].concat();
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), ["moov/trak/mdia/minf/stbl/saiz: saiz covers 3 samples, but senc lists 2"]);
+    }
+
+    #[test]
+    fn test_saiz_record_size_mismatch_is_reported()
+    {
+        // Without a sample size table only the auxiliary information is checked
+        let saiz = isobmff_box(b"saiz", &full_box_payload(0, 0, &[16, 0, 0, 0, 2]));
+        let stbl = [senc(0, 2, &[0xAA; 16]), saiz].concat();
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), ["moov/trak/mdia/minf/stbl/saiz: saiz declares 16 bytes for sample 1, but its senc record has 8"]);
+    }
+
+    #[test]
+    fn test_movie_saio_offset_is_a_file_offset()
+    {
+        let stbl = |saio_offset: u32| {
+            let saiz = isobmff_box(b"saiz", &full_box_payload(0, 0, &[8, 0, 0, 0, 2]));
+            [fields_box(b"stsz", 0, &[10, 2]), senc(0, 2, &[0xAA; 16]), saiz, fields_box(b"saio", 0, &[1, saio_offset])].concat()
+        };
+        let probe = protected_movie(8, &stbl(0));
+        let records = probe.windows(4).position(|window| window == b"senc").unwrap() + 12;
+        assert!(protection_messages(protected_movie(8, &stbl(records as u32))).is_empty());
+        let expected = format!("moov/trak/mdia/minf/stbl/saio: saio offset 0 points to 0x00000000, but the senc records start at 0x{:08X}", records);
+        assert_eq!(protection_messages(probe), [expected]);
+    }
+
+    #[test]
+    fn test_records_without_fields_are_checked_by_saiz()
+    {
+        let stbl = |sizes: [u8; 2]| [senc(0, 2, &[]), isobmff_box(b"saiz", &full_box_payload(0, 0, &[&[0, 0, 0, 0, 2][..], &sizes].concat()))].concat();
+        assert!(protection_messages(protected_movie(0, &stbl([0, 0]))).is_empty());
+        assert_eq!(protection_messages(protected_movie(0, &stbl([0, 3]))), [
+            "moov/trak/mdia/minf/stbl/saiz: saiz declares 3 bytes for sample 2, but its senc record has 0"
+        ]);
+    }
+
+    #[test]
+    fn test_undecodable_records_are_reported()
+    {
+        let stbl = senc(2, 2, &record(8));
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), [
+            "moov/trak/mdia/minf/stbl/senc: records with 8-byte IVs: 2 entries need 20 bytes, but only 16 remain"
+        ]);
+    }
+
+    #[test]
+    fn test_record_problems_are_reported_once()
+    {
+        let stbl = senc(0x12, 1, &[record(8), vec![0]].concat());
+        assert_eq!(protection_messages(protected_movie(8, &stbl)), [
+            "moov/trak/mdia/minf/stbl/senc: undefined senc flags 0x000010 are set", "moov/trak/mdia/minf/stbl/senc: 1 trailing bytes after the last entry"
+        ]);
+    }
+
+    #[test]
+    fn test_track_without_decoded_tenc_keeps_records()
+    {
+        let trak = protected_trak(&full_box_payload(0, 0, &[0, 0, 1]), &senc(2, 1, &record(8)));
+        let dissection = dissect_source(&mut Cursor::new([ftyp(), isobmff_box(b"moov", &trak)].concat()), &DissectOptions::ALL).unwrap();
+        let DissectedFormat::Isobmff(boxes) = &dissection.format
+        else
+        {
+            panic!("ISOBMFF expected");
+        };
+        assert_eq!(find_senc(boxes).map(|senc| (senc.iv_size, senc.records_len)), Some((None, 16)));
+    }
+
+    #[test]
+    fn test_fragment_sizes_span_runs_without_known_base()
+    {
+        // The trex is truncated, the tfdt precedes the tfhd, and without a base data offset the saio is not resolved
+        let moov = isobmff_box(b"moov", &[protected_trak(&tenc(8), &[]), isobmff_box(b"mvex", &fields_box(b"trex", 0, &[1, 1]))].concat());
+        let traf = [
+            fields_box(b"tfdt", 0, &[0]),
+            fields_box(b"tfhd", 0, &[1]),
+            fields_box(b"trun", 0x200, &[1, 10]),
+            fields_box(b"trun", 0x200, &[1, 12]),
+            senc(2, 2, &[record(8), record(8)].concat()),
+            fields_box(b"saio", 0, &[1, 0])
+        ]
+        .concat();
+        let moof = isobmff_box(b"moof", &[fields_box(b"mfhd", 0, &[1]), isobmff_box(b"traf", &traf)].concat());
+        assert_eq!(protection_messages([ftyp(), moov, moof].concat()), ["moof/traf/senc: subsamples of sample 2 cover 10 bytes, but the sample has 12"]);
     }
 }

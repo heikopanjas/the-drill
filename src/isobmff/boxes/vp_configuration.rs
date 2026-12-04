@@ -94,10 +94,14 @@ impl fmt::Display for VpConfigurationBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
+
+    /// vpcC payload: profile 2, level 3.1, 10-bit 4:2:2, BT.2020 primaries, PQ transfer, BT.2020 matrix
+    const PAYLOAD: [u8; 12] = [1, 0, 0, 0, 2, 31, 0xA4, 9, 16, 9, 0, 0];
 
     #[test]
     fn test_fields_and_problems()
@@ -112,5 +116,44 @@ mod tests
         assert_eq!(problems, ["1 bytes of codec initialization data; VP8 and VP9 must have none"]);
         assert!(VpConfigurationBox::parse(&[1, 0, 0, 0, 0, 10, 0x80, 1, 1, 1, 0, 2, 0xAA], &mut Vec::new()).is_err());
         assert!(VpConfigurationBox::parse(&[0; 12], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_truncated_payload_is_an_error()
+    {
+        for len in 0..PAYLOAD.len()
+        {
+            let error = VpConfigurationBox::parse(&PAYLOAD[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_display_lists_every_field()
+    {
+        let vpcc = VpConfigurationBox::parse(&PAYLOAD, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&vpcc),
+            "Version: 1\nProfile: 2\nLevel: 3.1 (31)\nBit Depth: 10\nChroma Subsampling: 4:2:2 (2)\nFull Range: false\nColour Primaries: BT.2020 (9)\nTransfer \
+             Characteristics: PQ (SMPTE ST 2084) (16)\nMatrix Coefficients: BT.2020 non-constant luminance (9)\n"
+        );
+    }
+
+    #[test]
+    fn test_chroma_subsampling_names()
+    {
+        let names: Vec<String> = (0..8u8)
+            .map(|chroma| {
+                let mut payload = PAYLOAD;
+                payload[6] = chroma << 1;
+                let vpcc = VpConfigurationBox::parse(&payload, &mut Vec::new()).unwrap();
+                vpcc.to_string().lines().find(|line| line.starts_with("Chroma")).unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(&names[..5], [
+            "Chroma Subsampling: 4:2:0 (vertical) (0)", "Chroma Subsampling: 4:2:0 (colocated with luma) (1)", "Chroma Subsampling: 4:2:2 (2)",
+            "Chroma Subsampling: 4:4:4 (3)", "Chroma Subsampling: reserved (4)"
+        ]);
+        assert_eq!(names[7], "Chroma Subsampling: reserved (7)");
     }
 }

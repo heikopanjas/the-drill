@@ -259,10 +259,17 @@ fn render_sub_frames(sub_frames: &[Id3v2Frame], out: &mut dyn Write) -> Result<(
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
+    use std::io::Cursor;
+
     use super::*;
-    use crate::id3v2::frame::FrameOffset;
+    use crate::{
+        diagnostic::DissectSession,
+        id3v2::{frame::FrameOffset, walker::dissect_tag},
+        test_fixtures::{id3_frame, id3_tag, synchsafe, write_with_failures}
+    };
 
     /// Renders the data dump of a frame with the given data position
     fn dump(id: &str, data: Vec<u8>, data_offset: Option<u64>) -> String
@@ -270,9 +277,137 @@ mod tests
         let mut frame = Id3v2Frame::new(id.to_string(), [0; 4], data.len() as u32, 0, FrameOffset::File(10));
         frame.data = data;
         frame.data_offset = data_offset;
-        let mut out = Vec::new();
-        render_raw_data(&frame, "  ", &mut out).unwrap();
-        String::from_utf8(out).unwrap()
+        write_with_failures(|out| render_raw_data(&frame, "  ", out))
+    }
+
+    /// Dissects `bytes` and renders the tag with `options`, every write refused in turn
+    fn render(bytes: &[u8], options: &DissectOptions) -> String
+    {
+        let tag = dissect_tag(&mut Cursor::new(bytes), &DissectOptions::ALL, &mut DissectSession::default()).unwrap().unwrap();
+        write_with_failures(|out| render_tag(&tag, options, out))
+    }
+
+    /// Renders only the header of a tag with the given version, flags, size and footer
+    fn header(version: u8, flags: u8, size: u32, footer_bytes: Option<[u8; 10]>) -> String
+    {
+        let mut header_bytes = [b'I', b'D', b'3', version, 0, flags, 0, 0, 0, 0];
+        header_bytes[6..].copy_from_slice(&synchsafe(size));
+        let tag = Id3v2Tag { header_bytes, footer_bytes, body: None };
+        write_with_failures(|out| render_tag(&tag, &DissectOptions { show_data: false, ..DissectOptions::ALL }, out))
+    }
+
+    /// Frame data options: decoded content without dumps
+    const CONTENT: DissectOptions = DissectOptions { show_header: false, show_dump: false, ..DissectOptions::ALL };
+    /// Dump options: decoded content with dumps
+    const DUMP: DissectOptions = DissectOptions { show_header: false, ..DissectOptions::ALL };
+
+    #[test]
+    fn test_header_flags_footer_and_size()
+    {
+        let footer = *b"3DI\x04\x00\xF0\x00\x00\x00\x0A";
+        let expected = [
+            "  Raw header bytes: [0x49, 0x44, 0x33, 0x04, 0x00, 0xF0, 0x00, 0x00, 0x00, 0x0A]\n", "  Size bytes: [0x00, 0x00, 0x00, 0x0A]\n", "\n",
+            "ID3v2 Header Found:\n", "  Version: 2.4.0\n", "  Flags: 0xF0\n", "    Active: unsynchronisation, extended_header, experimental, footer_present\n",
+            "  Tag Size: 10 bytes\n", "  Footer bytes: [0x33, 0x44, 0x49, 0x04, 0x00, 0xF0, 0x00, 0x00, 0x00, 0x0A]\n"
+        ];
+        assert_eq!(header(4, 0xF0, 10, Some(footer)), expected.concat());
+
+        // ID3v2.3 has no footer flag, and a 10 MB tag gets no size notice
+        let expected = [
+            "  Raw header bytes: [0x49, 0x44, 0x33, 0x03, 0x00, 0x10, 0x04, 0x62, 0x2D, 0x00]\n", "  Size bytes: [0x04, 0x62, 0x2D, 0x00]\n", "\n",
+            "ID3v2 Header Found:\n", "  Version: 2.3.0\n", "  Flags: 0x10\n", "  Tag Size: 10000000 bytes\n"
+        ];
+        assert_eq!(header(3, 0x10, 10_000_000, None), expected.concat());
+    }
+
+    #[test]
+    fn test_header_size_notices()
+    {
+        let last_line = |size: u32| header(3, 0, size, None).lines().last().unwrap_or_default().to_string();
+        let extreme = "  WARNING: Extremely large tag size (> 100MB), verify file integrity";
+        let very_large = "  WARNING: Tag size is very large (> 50MB), likely rich podcast with chapter images";
+        let large = "  INFO: Large tag size (> 10MB), possibly podcast with embedded chapter content";
+        let lines: Vec<String> = [100_000_001, 100_000_000, 50_000_001, 50_000_000, 10_000_001].into_iter().map(last_line).collect();
+        assert_eq!(lines, [extreme, very_large, very_large, large, large]);
+    }
+
+    #[test]
+    fn test_v3_unsynchronisation_and_extended_header()
+    {
+        // Extended header with CRC 0x12345678 and 2 bytes of declared padding, which contains no 0xFF to unsynchronise
+        let extended = [0, 0, 0, 10, 0x80, 0, 0, 0, 0, 2, 0x12, 0x34, 0x56, 0x78];
+        let flags = FLAG_UNSYNCHRONISATION | FLAG_EXTENDED_HEADER;
+        let expected = [
+            "\n", "Dissecting ID3v2.3 tag (size: 16 bytes, flags: 0xC0)...\n", "Successfully read 16 bytes of tag data\n",
+            "  Unsynchronization detected - removing sync bytes\n", "  After unsynchronization removal: 16 bytes\n", "\n", "ID3v2.3 Frames:\n",
+            "Extended header flag set, parsing...\n", "  Extended header size: 10 bytes\n", "  Frame data starts at offset: 14\n", "  CRC-32: 0x12345678\n",
+            "  Declared padding: 2 bytes\n", "  Reached padding or end of frames at position 0x00000018\n"
+        ];
+        assert_eq!(render(&id3_tag(3, flags, &[&extended[..], &[0, 0]].concat()), &CONTENT), expected.concat());
+    }
+
+    #[test]
+    fn test_v4_unsynchronisation_flag_and_extended_header_fields()
+    {
+        // Update, CRC and restrictions
+        let extended = [0, 0, 0, 15, 1, 0x70, 0, 5, 0, 0, 0, 1, 0x7F, 1, 0x84];
+        let flags = FLAG_UNSYNCHRONISATION | FLAG_EXTENDED_HEADER;
+        let expected = [
+            "\n", "Dissecting ID3v2.4 tag (size: 27 bytes, flags: 0xC0)...\n", "Successfully read 27 bytes of tag data\n",
+            "  Unsynchronization flag set - undone per frame\n", "\n", "ID3v2.4 Frames:\n", "Extended header flag set, parsing...\n",
+            "  Extended header size: 15 bytes\n", "  Frame data starts at offset: 15\n", "  Tag is an update of an earlier tag\n", "  CRC-32: 0x000000FF\n",
+            "  Restrictions: 0x84\n", "    Frame offset 0x00000019, ID: [0x54, 0x49, 0x54, 0x32] = \"TIT2\", Size: [0x00, 0x00, 0x00, 0x02] = 2, Flags: 0x0000\n",
+            "    Frame: TIT2 (Title/songname/content description) - Size: 2 bytes\n", "        Encoding: UTF-8\n", "        Value: \"t\"\n", "\n"
+        ];
+        assert_eq!(render(&id3_tag(4, flags, &[&extended[..], &id3_frame(4, b"TIT2", b"\x03t")].concat()), &CONTENT), expected.concat());
+
+        // Without set flags only the size and frame start are shown; an invalid extended header shows none
+        let heading =
+            ["\n", "Dissecting ID3v2.4 tag (size: 8 bytes, flags: 0x40)...\n", "Successfully read 8 bytes of tag data\n", "\n", "ID3v2.4 Frames:\n"].concat();
+        let notice = "Extended header flag set, parsing...\n";
+        let without_flags = [&heading, notice, "  Extended header size: 6 bytes\n", "  Frame data starts at offset: 6\n"].concat();
+        let padding = "  Reached padding or end of frames at position 0x00000010\n";
+        assert_eq!(render(&id3_tag(4, FLAG_EXTENDED_HEADER, &[0, 0, 0, 6, 1, 0, 0, 0]), &CONTENT), [&without_flags, padding].concat());
+        assert_eq!(render(&id3_tag(4, FLAG_EXTENDED_HEADER, &[0, 0, 0, 6, 2, 0, 0, 0]), &CONTENT), [&heading, notice].concat());
+    }
+
+    #[test]
+    fn test_dump_of_undecoded_frames_and_chapter_without_byte_offsets()
+    {
+        // A compressed frame is not decoded, at top level and inside a chapter without byte offsets
+        let mut compressed = id3_frame(4, b"TIT2", &[0, 0, 0, 1, 0x78]);
+        compressed[9] = 0x09;
+        let chapter = [&b"c\0"[..], &[0; 8], &[0xFF; 8], &compressed].concat();
+        let body = [compressed.clone(), id3_frame(4, b"CHAP", &chapter)].concat();
+        let expected = [
+            "\n", "Dissecting ID3v2.4 tag (size: 58 bytes, flags: 0x00)...\n", "Successfully read 58 bytes of tag data\n", "\n", "ID3v2.4 Frames:\n",
+            "    Frame offset 0x0000000A, ID: [0x54, 0x49, 0x54, 0x32] = \"TIT2\", Size: [0x00, 0x00, 0x00, 0x05] = 5, Flags: 0x0009\n",
+            "    Frame: TIT2 (Title/songname/content description) - Size: 5 bytes - Flags: 0x0009 (compressed, data length 1)\n", "        Raw data:\n",
+            "        00000018  78                                                |x               |\n", "\n",
+            "    Frame offset 0x00000019, ID: [0x43, 0x48, 0x41, 0x50] = \"CHAP\", Size: [0x00, 0x00, 0x00, 0x21] = 33, Flags: 0x0000\n",
+            "    Frame: CHAP (Chapter frame) - Size: 33 bytes\n", "        Element ID: \"c\"\n",
+            "        Time: 00:00:00.000 - 00:00:00.000 (duration: 00:00:00.000)\n", "\n", "        Raw data:\n",
+            "        00000023  63 00 00 00 00 00 00 00  00 00 FF FF FF FF FF FF  |c...............|\n",
+            "        00000033  FF FF 54 49 54 32 00 00  00 05 00 09 00 00 00 01  |..TIT2..........|\n",
+            "        00000043  78                                                |x               |\n", "\n", "        Sub-frames: 1 embedded frame(s)\n", "\n",
+            "            Frame offset 0x00000035, ID: [0x54, 0x49, 0x54, 0x32] = \"TIT2\", Size: [0x00, 0x00, 0x00, 0x05] = 5, Flags: 0x0009\n",
+            "            Frame: TIT2 (Title/songname/content description) - Size: 5 bytes\n", "                Raw data:\n",
+            "                00000043  78                                                |x               |\n", "\n"
+        ];
+        assert_eq!(render(&id3_tag(4, 0, &body), &DUMP), expected.concat());
+    }
+
+    #[test]
+    fn test_dump_of_table_of_contents_with_children()
+    {
+        // Neither top-level nor ordered, two children and no embedded frames
+        let expected = [
+            "\n", "Dissecting ID3v2.4 tag (size: 22 bytes, flags: 0x00)...\n", "Successfully read 22 bytes of tag data\n", "\n", "ID3v2.4 Frames:\n",
+            "    Frame offset 0x0000000A, ID: [0x43, 0x54, 0x4F, 0x43] = \"CTOC\", Size: [0x00, 0x00, 0x00, 0x0C] = 12, Flags: 0x0000\n",
+            "    Frame: CTOC (Table of contents frame) - Size: 12 bytes\n", "        Element ID: \"toc\"\n", "        Child elements (2): [1] \"c1\", [2] \"c2\"\n",
+            "\n", "        Raw data:\n", "        00000014  74 6F 63 00 00 02 63 31  00 63 32 00              |toc...c1.c2.    |\n", "\n"
+        ];
+        assert_eq!(render(&id3_tag(4, 0, &id3_frame(4, b"CTOC", b"toc\0\x00\x02c1\0c2\0")), &DUMP), expected.concat());
     }
 
     #[test]

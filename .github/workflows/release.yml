@@ -59,6 +59,15 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.8.7
+
+      # A release requires every line, region, function and branch of the production code to be covered
+      - name: Check coverage
+        run: scripts/coverage.sh
+
   build:
     name: Build Release Binaries
     needs: check

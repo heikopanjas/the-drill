@@ -98,10 +98,11 @@ impl fmt::Display for TrackExtendsBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_mehd_versions()
@@ -126,5 +127,33 @@ mod tests
         TrackExtendsBox::parse(&zero, &mut problems).unwrap();
         assert_eq!(problems.len(), 2);
         assert!(TrackExtendsBox::parse(&payload[..23], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_payloads_error()
+    {
+        for len in 0..8
+        {
+            assert!(MovieExtendsHeaderBox::parse(&[0, 0, 0, 0, 0, 0, 0x03, 0xE8][..len], &mut Vec::new()).is_err(), "mehd length {}", len);
+        }
+        let trex: Vec<u8> = [0u32, 1, 1, 1024, 0, 0].iter().flat_map(|value| value.to_be_bytes()).collect();
+        for len in 0..trex.len()
+        {
+            assert!(TrackExtendsBox::parse(&trex[..len], &mut Vec::new()).is_err(), "trex length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_display_shows_fields()
+    {
+        let mehd = MovieExtendsHeaderBox::parse(&[0, 0, 0, 0, 0, 0, 0x03, 0xE8], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&mehd), "Version: 0\nFragment Duration: 1000 units (movie timescale)\n");
+        let payload: Vec<u8> = [0u32, 1, 2, 1024, 300, 0x0101_0000].iter().flat_map(|value| value.to_be_bytes()).collect();
+        let trex = TrackExtendsBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&trex),
+            "Version: 0\nTrack ID: 1\nDefault Sample Description Index: 2\nDefault Sample Duration: 1024 units\nDefault Sample Size: 300 bytes\nDefault Sample \
+             Flags: 0x01010000 (leading 0, depends on 1, depended on 0, redundancy 0, padding 0, non-sync, priority 0)\n"
+        );
     }
 }

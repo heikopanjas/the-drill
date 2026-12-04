@@ -22,20 +22,21 @@ pub struct FlacStreamInfo
 
 impl FlacStreamInfo
 {
-    /// Decodes the 34-byte STREAMINFO block
-    fn parse(data: &[u8]) -> Result<Self>
+    /// Decodes the 34-byte STREAMINFO block; its fields fill the first 18 bytes
+    fn from_bytes(bytes: [u8; STREAMINFO_LEN]) -> Self
     {
-        let mut reader = BitReader::new(data);
-        Ok(FlacStreamInfo {
-            min_block_size:  reader.bits(16)? as u16,
-            max_block_size:  reader.bits(16)? as u16,
-            min_frame_size:  reader.u32(24)?,
-            max_frame_size:  reader.u32(24)?,
-            sample_rate:     reader.u32(20)?,
-            channels:        reader.u8(3)? + 1,
-            bits_per_sample: reader.u8(5)? + 1,
-            total_samples:   reader.bits(36)?
-        })
+        let [min_block_size, max_block_size, min_frame_size, max_frame_size, sample_rate, channels, bits_per_sample, total_samples] =
+            BitReader::unpack(&bytes, [16, 16, 24, 24, 20, 3, 5, 36]);
+        FlacStreamInfo {
+            min_block_size: min_block_size as u16,
+            max_block_size: max_block_size as u16,
+            min_frame_size: min_frame_size as u32,
+            max_frame_size: max_frame_size as u32,
+            sample_rate: sample_rate as u32,
+            channels: channels as u8 + 1,
+            bits_per_sample: bits_per_sample as u8 + 1,
+            total_samples
+        }
     }
 }
 
@@ -89,19 +90,20 @@ impl FlacSpecificBox
         let version = FullBoxHeader::read(&mut reader, "dfLa", &[0])?.version;
         let mut blocks = Vec::new();
         let mut last = false;
-        while last == false && reader.remaining() > 0
+        // Reading a block header byte fails only at the end of the data
+        while last == false &&
+            let Ok(header) = reader.u8()
         {
-            let header = reader.u8()?;
             last = header & 0x80 != 0;
             let block_type = header & 0x7F;
             let len = reader.u24()? as usize;
-            let body = reader.bytes(len)?;
             let stream_info = if block_type == 0 && len == STREAMINFO_LEN
             {
-                Some(FlacStreamInfo::parse(body)?)
+                Some(FlacStreamInfo::from_bytes(reader.array()?))
             }
             else
             {
+                reader.skip(len)?;
                 None
             };
             blocks.push(FlacMetadataBlock { block_type, len, stream_info });
@@ -144,9 +146,11 @@ impl fmt::Display for FlacSpecificBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// STREAMINFO for 4096-sample blocks, 44.1 kHz stereo, 16 bits, 441000 samples
     fn stream_info() -> Vec<u8>
@@ -154,10 +158,16 @@ mod tests
         [&[0x10, 0x00, 0x10, 0x00, 0, 0, 0x0E, 0, 0x30, 0][..], &[0x0A, 0xC4, 0x42, 0xF0, 0x00, 0x06, 0xBA, 0xA8], &[0; 16]].concat()
     }
 
+    /// dfLa payload with STREAMINFO and a last 2-byte PADDING block
+    fn payload() -> Vec<u8>
+    {
+        [&[0, 0, 0, 0, 0x00, 0, 0, 34][..], &stream_info(), &[0x81, 0, 0, 2, 0, 0]].concat()
+    }
+
     #[test]
     fn test_stream_info_and_blocks()
     {
-        let payload = [&[0, 0, 0, 0, 0x00, 0, 0, 34][..], &stream_info(), &[0x81, 0, 0, 2, 0, 0]].concat();
+        let payload = payload();
         let mut problems = Vec::new();
         let dfla = FlacSpecificBox::parse(&payload, &mut problems).unwrap();
         assert_eq!(
@@ -184,5 +194,45 @@ mod tests
         FlacSpecificBox::parse(&[0, 0, 0, 0, 0x01, 0, 0, 1, 0], &mut problems).unwrap();
         assert_eq!(problems, ["the first metadata block must be a 34-byte STREAMINFO block", "no metadata block is marked as the last one"]);
         assert!(FlacSpecificBox::parse(&[0, 0, 0, 0, 0x80, 0, 0, 34, 0], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_block_is_an_error()
+    {
+        let payload = payload();
+        // Ending after the FullBox header or the STREAMINFO block only lacks blocks, not bytes
+        for len in (0..payload.len()).filter(|len| [4, 42].contains(len) == false)
+        {
+            let error = FlacSpecificBox::parse(&payload[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_short_stream_info_and_bytes_after_the_last_block_are_problems()
+    {
+        let mut problems = Vec::new();
+        let dfla = FlacSpecificBox::parse(&[0, 0, 0, 0, 0x80, 0, 0, 1, 0, 0xAA], &mut problems).unwrap();
+        assert!(dfla.blocks[0].stream_info.is_none());
+        assert_eq!(problems, ["the first metadata block must be a 34-byte STREAMINFO block", "1 bytes follow the last metadata block"]);
+    }
+
+    #[test]
+    fn test_display_lists_blocks_and_stream_info()
+    {
+        let dfla = FlacSpecificBox::parse(&payload(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&dfla),
+            "Version: 0\nMetadata Block: STREAMINFO (0), 34 bytes\n  Block Size: 4096 to 4096 samples\n  Frame Size: 14 to 12288 bytes\n\x20 Sample Rate: 44100 Hz, \
+             Channels: 2, Bits per Sample: 16\n  Total Samples: 441000\nMetadata Block: PADDING (1), 2 bytes\n"
+        );
+    }
+
+    #[test]
+    fn test_block_type_names()
+    {
+        let names: Vec<&str> = (0..=u8::MAX).map(block_type_name).collect();
+        assert_eq!(&names[..8], ["STREAMINFO", "PADDING", "APPLICATION", "SEEKTABLE", "VORBIS_COMMENT", "CUESHEET", "PICTURE", "reserved"]);
+        assert_eq!((names[126], names[127], names[255]), ("reserved", "invalid", "reserved"));
     }
 }

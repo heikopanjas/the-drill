@@ -373,6 +373,7 @@ impl fmt::Display for EmbeddedFrameHeading<'_>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
@@ -406,5 +407,56 @@ mod tests
         assert_eq!(frame_id_status("TYER", 4), FrameIdStatus::OtherVersion);
         assert_eq!(frame_id_status("TDRC", 3), FrameIdStatus::OtherVersion);
         assert_eq!(frame_id_status("ABCD", 4), FrameIdStatus::Undefined);
+        assert!(is_frame_id(b"TIT") == false);
+        assert!(is_frame_id(b"TIT22") == false);
+    }
+
+    /// Returns the frame IDs that the frame overview of a specification lists on lines starting with `prefix`
+    fn declared_frame_ids<'a>(spec: &'a str, prefix: &str) -> Vec<&'a str>
+    {
+        spec.lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .filter(|id| is_frame_id(id.as_bytes()) == true)
+            .collect()
+    }
+
+    #[test]
+    fn test_every_specified_frame_has_a_description()
+    {
+        let v3 = declared_frame_ids(include_str!("../../docs/id3v2.3.0.txt"), "  4.");
+        let v4 = declared_frame_ids(include_str!("../../docs/id3v2.4.0-frames.txt"), "  4.");
+        let chapters = declared_frame_ids(include_str!("../../docs/id3v2-chapters-1.0 - ID3.org.txt"), "3.");
+        assert_eq!((v3.len(), v4.len()), (74, 83));
+        assert_eq!(chapters, ["CHAP", "CTOC"]);
+
+        for (ids, version) in [(&v3, 3), (&v4, 4), (&chapters, 3), (&chapters, 4)]
+        {
+            for id in ids.iter()
+            {
+                assert!(is_valid_frame_for_version(id, version) == true, "{} in ID3v2.{}", id, version);
+                assert_ne!(get_frame_description(id), "Unknown frame type", "{}", id);
+            }
+        }
+        assert_eq!(get_frame_description("TIT2"), "Title/songname/content description");
+        assert_eq!(get_frame_description("CTOC"), "Table of contents frame");
+        assert_eq!(get_frame_description("ABCD"), "Unknown frame type");
+        assert_eq!(get_frame_description("XTST"), "Unknown frame type");
+    }
+
+    #[test]
+    fn test_only_versions_3_and_4_define_frames()
+    {
+        assert!(is_valid_frame_for_version("TIT2", 2) == false);
+        assert!(is_valid_frame_for_version("TIT2", 5) == false);
+        assert_eq!(frame_id_status("TIT2", 2), FrameIdStatus::OtherVersion);
+    }
+
+    #[test]
+    fn test_remove_unsynchronization_keeps_other_bytes()
+    {
+        let (restored, removed) = remove_unsynchronization(&[0xFF, 0x00, 0xFF, 0xE0, 0x00, 0xFF, 0x00, 0x00, 0xFF]);
+        assert_eq!(restored, [0xFF, 0xFF, 0xE0, 0x00, 0xFF, 0x00, 0xFF]);
+        assert_eq!(removed, [0, 4]);
     }
 }

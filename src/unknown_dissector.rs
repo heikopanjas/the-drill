@@ -21,11 +21,6 @@ impl MediaDissector for UnknownDissector
         Ok(DissectedFormat::Unknown)
     }
 
-    fn can_handle(&self, _source: &mut dyn ReadSeek) -> Result<bool>
-    {
-        Ok(true) // Always can handle as fallback
-    }
-
     fn name(&self) -> &'static str
     {
         "Unknown Format Dissector"

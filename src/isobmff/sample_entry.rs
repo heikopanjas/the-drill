@@ -601,7 +601,7 @@ impl TimecodeSampleEntry
             padding_len: 0
         };
         reader.skip(1)?; // reserved
-        let rest = reader.bytes(reader.remaining())?;
+        let rest = reader.rest();
         if rest.len() < 8 && rest.iter().all(|&byte| byte == 0)
         {
             entry.padding_len = rest.len();
@@ -641,9 +641,11 @@ impl fmt::Display for TimecodeSampleEntry
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Common sample entry fields with data reference index 1
     const HEADER: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 1];
@@ -776,5 +778,171 @@ mod tests
         let other = SampleEntry::parse_other(&[&HEADER[..], &[1, 2, 3]].concat(), &mut Vec::new()).unwrap();
         assert!(other.to_string().contains("Format-Specific Data: 3 bytes"));
         assert!(SampleEntry::parse_other(&HEADER[..7], &mut Vec::new()).is_err());
+    }
+
+    /// QuickTime version 1 sound description fields after the version 0 fields
+    const QUICKTIME_V1_FIELDS: [u8; 16] = [0, 0, 4, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2];
+
+    /// Builds a QuickTime version 2 sound description: 6 channels of 24 bits at 96 kHz
+    fn quicktime_v2() -> Vec<u8>
+    {
+        [&HEADER[..], &[0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 16, 0xFF, 0xFE, 0, 0, 0, 1, 0, 0], &[0, 0, 0, 72], &96000f64.to_bits().to_be_bytes(), &[
+            0, 0, 0, 6, 0x7F, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0x0C, 0, 0, 0, 18, 0, 0, 0, 1
+        ]]
+        .concat()
+    }
+
+    /// tx3g prefix: centered, bottom-justified, transparent background, 60 x 320 text box, font 1 of size 18 in white
+    const TX3G: [u8; 38] =
+        [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, 0x3C, 0x01, 0x40, 0, 0, 0, 0, 0, 1, 0, 0x12, 0xFF, 0xFF, 0xFF, 0xFF];
+
+    /// tmcd prefix: 24-hour wrap, 25000 units per second, 1000 units per frame, 24 frames per second
+    const TMCD: [u8; 26] = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0x61, 0xA8, 0, 0, 0x03, 0xE8, 24, 0];
+
+    /// Asserts that every proper prefix of `data` fails to parse with a truncation error
+    fn assert_truncation_errors(data: &[u8], parse: impl Fn(&[u8]) -> Result<SampleEntry>)
+    {
+        for len in 0..data.len()
+        {
+            let error = parse(&data[..len]).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_truncated_prefixes_are_errors()
+    {
+        assert_truncation_errors(&visual(16, 16, b""), |data| SampleEntry::parse_visual(data, &mut Vec::new()));
+        assert_truncation_errors(&audio(0, &[]), |data| SampleEntry::parse_audio(data, 0, &mut Vec::new()));
+        assert_truncation_errors(&audio(1, &QUICKTIME_V1_FIELDS), |data| SampleEntry::parse_audio(data, 0, &mut Vec::new()));
+        assert_truncation_errors(&quicktime_v2(), |data| SampleEntry::parse_audio(data, 0, &mut Vec::new()));
+        assert_truncation_errors(&TX3G, |data| SampleEntry::parse_timed_text(data, &mut Vec::new()));
+        assert_truncation_errors(&TMCD, |data| SampleEntry::parse_timecode(data, &mut Vec::new()));
+        assert_truncation_errors(&HEADER, |data| SampleEntry::parse_webvtt(data, &mut Vec::new()));
+    }
+
+    #[test]
+    fn test_nonzero_reserved_header_bytes_are_a_problem()
+    {
+        let mut problems = Vec::new();
+        let entry = SampleEntry::parse_webvtt(&[0, 0, 0, 0, 0, 1, 0, 1], &mut problems).unwrap();
+        assert_eq!(entry.prefix_len(), 8);
+        assert_eq!(problems, ["reserved sample entry bytes are not zero"]);
+    }
+
+    #[test]
+    fn test_display_of_header_only_entries()
+    {
+        let webvtt = SampleEntry::parse_webvtt(&HEADER, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&webvtt), "Data Reference Index: 1\n");
+        let other = SampleEntry::parse_other(&[&HEADER[..], &[1, 2, 3]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(other.prefix_len(), 8);
+        assert_eq!(display_with_failures(&other), "Data Reference Index: 1\nFormat-Specific Data: 3 bytes (layout not decoded)\n");
+    }
+
+    #[test]
+    fn test_visual_display_of_iso_fields()
+    {
+        let mut data = visual(1920, 1080, b"Lavc");
+        data[30] = 0x80;
+        let entry = SampleEntry::parse_visual(&data, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&entry),
+            "Data Reference Index: 1\nDimensions: 1920 x 1080 pixels\nResolution: 72.5000 x 72 dpi\nFrame Count: 1\nCompressor Name: \"Lavc\"\nDepth: 24\n"
+        );
+    }
+
+    #[test]
+    fn test_visual_display_of_quicktime_fields()
+    {
+        let mut data = visual(16, 16, b"");
+        data[9] = 1;
+        data[41] = 0;
+        data[76] = 0;
+        let mut problems = Vec::new();
+        let entry = SampleEntry::parse_visual(&data, &mut problems).unwrap();
+        assert_eq!(problems, ["frame count 0 is invalid; every sample holds at least one frame"]);
+        assert_eq!(
+            display_with_failures(&entry),
+            "Data Reference Index: 1\nQuickTime Version: 1 (revision 0, vendor '\\x00\\x00\\x00\\x00')\nQuality: temporal 0, spatial 0\nDimensions: 16 x 16 \
+             pixels\nResolution: 72 x 72 dpi\nFrame Count: 0\nCompressor Name: \"\"\nDepth: 24\nColor Table ID: 255\n"
+        );
+    }
+
+    #[test]
+    fn test_any_quicktime_field_shows_the_quicktime_lines()
+    {
+        for index in [9, 11, 15]
+        {
+            let mut data = visual(16, 16, b"");
+            data[index] = 1;
+            let entry = SampleEntry::parse_visual(&data, &mut Vec::new()).unwrap();
+            assert!(entry.to_string().contains("QuickTime Version: "), "{}", index);
+        }
+    }
+
+    #[test]
+    fn test_audio_display_of_every_layout()
+    {
+        let base = SampleEntry::parse_audio(&audio(0, &[]), 0, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&base), "Data Reference Index: 1\nVersion: 0\nChannels: 2\nSample Size: 16 bits\nSample Rate: 44100 Hz\n");
+        let iso_v1 = SampleEntry::parse_audio(&audio(1, &[]), 1, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&iso_v1),
+            "Data Reference Index: 1\nVersion: 1 (ISO AudioSampleEntryV1)\nChannels: 2\nSample Size: 16 bits\nSample Rate: 44100 Hz\n"
+        );
+        let mut data = audio(1, &QUICKTIME_V1_FIELDS);
+        data[12..16].copy_from_slice(b"appl");
+        let quicktime_v1 = SampleEntry::parse_audio(&data, 0, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&quicktime_v1),
+            "Data Reference Index: 1\nVersion: 1 (QuickTime sound description)\nVendor: 'appl'\nChannels: 2\nSample Size: 16 bits\nSample Rate: 44100 \
+             Hz\nCompression ID: 0\nSamples per Packet: 1024, Bytes per Packet: 1, Bytes per Frame: 2, Bytes per Sample: 2\n"
+        );
+        let quicktime_v2 = SampleEntry::parse_audio(&quicktime_v2(), 0, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&quicktime_v2),
+            "Data Reference Index: 1\nVersion: 2 (QuickTime sound description)\nChannels: 6\nBits per Channel: 24\nSample Rate: 96000 Hz\nFormat Flags: \
+             0x0000000C\nBytes per Packet: 18, Frames per Packet: 1\n"
+        );
+    }
+
+    #[test]
+    fn test_timed_text_display()
+    {
+        let entry = SampleEntry::parse_timed_text(&TX3G, &mut Vec::new()).unwrap();
+        assert_eq!(entry.prefix_len(), 38);
+        assert_eq!(
+            display_with_failures(&entry),
+            "Data Reference Index: 1\nDisplay Flags: 0x00000000\nJustification: horizontal 1, vertical -1\nBackground Color: #000000FF\nText Box: top 0, left 0, \
+             bottom 60, right 320\nDefault Style: font 1, size 18, face flags 0x00, color #FFFFFFFF\n"
+        );
+    }
+
+    #[test]
+    fn test_timecode_display_and_problems()
+    {
+        let entry = SampleEntry::parse_timecode(&TMCD, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&entry),
+            "Data Reference Index: 1\nFlags: 0x00000002 (24-hour wrap)\nTimescale: 25000 units/second, Frame Duration: 1000 units\nFrames per Second: 24\n"
+        );
+
+        let cases = [
+            (16..20, 0, "Flags: 0x00000000\nTimescale: 0 units/second, Frame Duration: 1000 units"),
+            (20..24, 0x0F, "Flags: 0x0000000F (drop frame, 24-hour wrap, negative times, counter)\nTimescale: 25000 units/second, Frame Duration: 0 units")
+        ];
+        for (field, flags_byte, expected) in cases
+        {
+            let mut data = TMCD;
+            data[field].fill(0);
+            data[15] = flags_byte;
+            let mut problems = Vec::new();
+            let entry = SampleEntry::parse_timecode(&[&data[..], &[0; 8]].concat(), &mut problems).unwrap();
+            assert_eq!(problems, ["timescale and frame duration must not be 0"]);
+            // Eight zero bytes could start a child box, so they are not padding
+            assert_eq!(entry.prefix_len(), 26);
+            assert_eq!(display_with_failures(&entry), format!("Data Reference Index: 1\n{}\nFrames per Second: 24\n", expected));
+        }
     }
 }

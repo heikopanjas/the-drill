@@ -54,9 +54,11 @@ impl fmt::Display for ProducerReferenceTimeBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_prft_versions_and_timestamp()
@@ -70,5 +72,26 @@ mod tests
         let v1 = [&[1, 0, 0, 0, 0, 0, 0, 1][..], &ntp.to_be_bytes(), &[0, 0, 0, 1, 0, 0, 0, 0]].concat();
         assert_eq!(ProducerReferenceTimeBox::parse(&v1, &mut Vec::new()).unwrap().media_time, 1 << 32);
         assert!(ProducerReferenceTimeBox::parse(&v1[..19], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_payload_errors()
+    {
+        let v1 = [&[1, 0, 0, 0, 0, 0, 0, 1][..], &[0; 8], &[0, 0, 0, 1, 0, 0, 0, 0]].concat();
+        for len in 0..v1.len()
+        {
+            assert!(ProducerReferenceTimeBox::parse(&v1[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_display_shows_ntp_and_unix_time()
+    {
+        let ntp = (NTP_UNIX_OFFSET + 10) << 32 | 0x8000_0000;
+        let prft = ProducerReferenceTimeBox::parse(&[&[0, 0, 0, 0, 0, 0, 0, 2][..], &ntp.to_be_bytes(), &[0, 0, 0, 5]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&prft),
+            "Version: 0\nReference Track ID: 2\nNTP Timestamp: 2208988810.500000 s since 1900 (Unix time 10.500000)\nMedia Time: 5 units\n"
+        );
     }
 }

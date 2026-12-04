@@ -53,9 +53,11 @@ impl fmt::Debug for FourCc
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_display_keeps_printable_ascii_and_copyright()
@@ -73,6 +75,13 @@ mod tests
         assert_eq!(first.to_string(), "\\x00\\x00\\x00\\x01");
         assert_ne!(first.to_string(), second.to_string());
         assert_eq!(FourCc(*b"a\xFFb\x7F").to_string(), "a\\xFFb\\x7F");
+    }
+
+    #[test]
+    fn test_display_survives_each_failing_write_and_debug_names_the_type()
+    {
+        assert_eq!(display_with_failures(&FourCc(*b"\xA9n\x01m")), "©n\\x01m");
+        assert_eq!(format!("{:?}", FourCc(*b"moov")), "FourCc(\"moov\")");
     }
 
     #[test]

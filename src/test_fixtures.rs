@@ -5,6 +5,9 @@
 
 // Each test crate uses only a subset of the builders.
 #![allow(dead_code)]
+// Project style requires explicit boolean comparisons; integration test crates include this file without the crate-level
+// allowance of src/lib.rs.
+#![allow(clippy::bool_comparison)]
 
 /// Builds a box with an ordinary 32-bit size header
 pub fn isobmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8>
@@ -285,4 +288,164 @@ pub fn sample_id3_tag(version: u8) -> Vec<u8>
     ]
     .concat();
     id3_tag(version, 0, &body)
+}
+
+/// Returns every complete sample file: the fixtures above plus MPEG audio without a tag and unrecognized bytes
+pub fn sample_files() -> Vec<Vec<u8>>
+{
+    vec![
+        sample_isobmff_file(),
+        sample_fragmented_file(),
+        sample_protected_fragment(10, 0),
+        sample_item_file(1, 2, 0),
+        sample_id3_tag(3),
+        sample_id3_tag(4),
+        vec![0xFF, 0xFB, 0x90, 0x00],
+        b"plain text".to_vec(),
+    ]
+}
+
+/// Writer that accepts `writes_left` write calls and refuses every later one
+///
+/// Implements both `io::Write` and `fmt::Write`, so the error path after each write of a renderer or a `Display`
+/// implementation can be run; a flush counts as a write. `refused` records whether a write was refused.
+pub struct FailingWriter
+{
+    pub writes_left: usize,
+    pub refused:     bool,
+    pub written:     Vec<u8>
+}
+
+impl FailingWriter
+{
+    /// Accepts the write of `bytes` unless no writes are left
+    fn accept(&mut self, bytes: &[u8]) -> bool
+    {
+        self.refused |= self.writes_left == 0;
+        if self.writes_left == 0
+        {
+            return false;
+        }
+        self.writes_left -= 1;
+        self.written.extend(bytes);
+        true
+    }
+}
+
+impl std::io::Write for FailingWriter
+{
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize>
+    {
+        match self.accept(buf)
+        {
+            | true => Ok(buf.len()),
+            | false => Err(std::io::Error::other("injected write failure"))
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()>
+    {
+        match self.accept(&[])
+        {
+            | true => Ok(()),
+            | false => Err(std::io::Error::other("injected flush failure"))
+        }
+    }
+}
+
+impl std::fmt::Write for FailingWriter
+{
+    fn write_str(&mut self, text: &str) -> std::fmt::Result
+    {
+        match self.accept(text.as_bytes())
+        {
+            | true => Ok(()),
+            | false => Err(std::fmt::Error)
+        }
+    }
+}
+
+/// Runs `write` with its first write refused, then its second, and so on until it succeeds; returns the output
+///
+/// Every error path after a write thus runs once. Panics if `write` succeeds although a write was refused, since that
+/// output would be incomplete.
+pub fn write_with_failures<E>(write: impl Fn(&mut FailingWriter) -> Result<(), E>) -> String
+{
+    let mut writes_left = 0;
+    loop
+    {
+        let mut writer = FailingWriter { writes_left, refused: false, written: Vec::new() };
+        if write(&mut writer).is_ok()
+        {
+            assert!(writer.refused == false, "write {} failed, but the writer reported success", writes_left + 1);
+            return String::from_utf8(writer.written).expect("output is UTF-8");
+        }
+        writes_left += 1;
+    }
+}
+
+/// Formats `value` with every write refused in turn, as [`write_with_failures`] does; returns the complete text
+pub fn display_with_failures(value: &impl std::fmt::Display) -> String
+{
+    write_with_failures(|writer| std::fmt::Write::write_fmt(writer, format_args!("{}", value)))
+}
+
+/// In-memory source that accepts `operations_left` reads and seeks and refuses every later one
+pub struct FailingSource<'a>
+{
+    pub source:          std::io::Cursor<&'a [u8]>,
+    pub operations_left: usize,
+    pub refused:         bool
+}
+
+impl FailingSource<'_>
+{
+    /// Counts one operation, returning an error if none are left
+    fn operation(&mut self) -> std::io::Result<()>
+    {
+        self.refused |= self.operations_left == 0;
+        if self.operations_left == 0
+        {
+            return Err(std::io::Error::other("injected read failure"));
+        }
+        self.operations_left -= 1;
+        Ok(())
+    }
+}
+
+impl std::io::Read for FailingSource<'_>
+{
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize>
+    {
+        self.operation()?;
+        std::io::Read::read(&mut self.source, buf)
+    }
+}
+
+impl std::io::Seek for FailingSource<'_>
+{
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64>
+    {
+        self.operation()?;
+        std::io::Seek::seek(&mut self.source, position)
+    }
+}
+
+/// Runs `read` on `bytes` with its first read or seek refused, then its second, and so on until it succeeds
+///
+/// Every error path after a read or seek thus runs once. Panics if `read` succeeds although an operation was refused,
+/// since an I/O error must not be mistaken for content. Returns the successful result.
+pub fn read_with_failures<T, E>(bytes: &[u8], read: impl Fn(&mut FailingSource) -> Result<T, E>) -> T
+{
+    let mut operations_left = 0;
+    loop
+    {
+        let mut source = FailingSource { source: std::io::Cursor::new(bytes), operations_left, refused: false };
+        if let Ok(value) = read(&mut source)
+        {
+            assert!(source.refused == false, "operation {} failed, but the reader reported success", operations_left + 1);
+            return value;
+        }
+        operations_left += 1;
+    }
 }

@@ -5,7 +5,7 @@ use crate::{
     byte_reader::ByteReader,
     isobmff::{
         fields::FullBoxHeader,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
@@ -51,7 +51,7 @@ impl SubsampleInfoBox
         let mut reader = ByteReader::new(data);
         let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "subs", &[0, 1])?;
         let count = reader.u32()?;
-        check_records_fit(&reader, u64::from(count) * 6, count)?;
+        reader.check_records_fit(u64::from(count) * 6, count)?;
         let subsample_len = if version == 1
         {
             10
@@ -64,24 +64,22 @@ impl SubsampleInfoBox
             .map(|_| {
                 let sample_delta = reader.u32()?;
                 let subsample_count = u16::from_be_bytes(reader.array()?);
-                check_records_fit(&reader, u64::from(subsample_count) * subsample_len, u32::from(subsample_count))?;
-                let subsamples = (0..subsample_count)
-                    .map(|_| {
-                        Ok(Subsample {
-                            size:                      if version == 1
-                            {
-                                reader.u32()?
-                            }
-                            else
-                            {
-                                u32::from(u16::from_be_bytes(reader.array()?))
-                            },
-                            priority:                  reader.u8()?,
-                            discardable:               reader.u8()? != 0,
-                            codec_specific_parameters: reader.u32()?
-                        })
+                let subsamples = reader
+                    .records(u32::from(subsample_count), subsample_len)?
+                    .map(|mut record| Subsample {
+                        size:                      if version == 1
+                        {
+                            record.u32()
+                        }
+                        else
+                        {
+                            u32::from(record.u16())
+                        },
+                        priority:                  record.u8(),
+                        discardable:               record.u8() != 0,
+                        codec_specific_parameters: record.u32()
                     })
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect();
                 Ok(SubsampleEntry { sample_delta, subsamples })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -111,9 +109,11 @@ impl fmt::Display for SubsampleInfoBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_versions_and_bounds()
@@ -132,5 +132,24 @@ mod tests
 
         assert!(SubsampleInfoBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 10, 2, 1, 0, 0, 0, 0], &mut Vec::new()).is_err());
         assert!(SubsampleInfoBox::parse(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_payload_errors()
+    {
+        // Two entries: the second one's fields follow the first one's subsample
+        let payload = [&[0, 0, 0, 0, 0, 0, 0, 2][..], &[0, 0, 0, 1, 0, 1, 0, 10, 2, 1, 0, 0, 0, 0], &[0, 0, 0, 1, 0, 0]].concat();
+        assert_eq!(SubsampleInfoBox::parse(&payload, &mut Vec::new()).unwrap().entries.len(), 2);
+        for len in 0..payload.len()
+        {
+            assert!(SubsampleInfoBox::parse(&payload[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_display_lists_subsample_sizes()
+    {
+        let subs = SubsampleInfoBox::parse(&[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 2, 0, 10, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&subs), "Version: 0\nFlags: 0x000001\nEntry Count: 1\n  [1] sample +2: 2 subsamples (10, 20 bytes)\n");
     }
 }

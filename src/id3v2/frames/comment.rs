@@ -60,3 +60,30 @@ impl fmt::Display for CommentFrame
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    #[test]
+    fn test_display_with_and_without_description()
+    {
+        let frame = CommentFrame::parse(b"\x00engdesc\0comment").unwrap();
+        assert_eq!(display_with_failures(&frame), "Encoding: ISO-8859-1\nLanguage: \"eng\"\nDescription: \"desc\"\nText: \"comment\"\n");
+
+        let frame = CommentFrame::parse(b"\x03deu\0Text").unwrap();
+        assert_eq!(display_with_failures(&frame), "Encoding: UTF-8\nLanguage: \"deu\"\nText: \"Text\"\n");
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| CommentFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(b"\x00eng"), "Comment frame data too short");
+        assert_eq!(error(b"\x04engx"), "Unknown text encoding: 4");
+        assert_eq!(error(b"\x02engx"), "UTF-16 data length must be even");
+    }
+}

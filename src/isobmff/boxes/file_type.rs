@@ -26,7 +26,7 @@ impl FileTypeBox
         let major_brand = FourCc(reader.array()?);
         let minor_version = reader.u32()?;
 
-        let (brands, remainder) = reader.bytes(reader.remaining())?.as_chunks::<4>();
+        let (brands, remainder) = reader.rest().as_chunks::<4>();
         if remainder.is_empty() == false
         {
             problems.push(format!("{} trailing bytes do not form a whole compatible brand", remainder.len()));
@@ -52,9 +52,11 @@ impl fmt::Display for FileTypeBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_parse_brands_and_partial_brand()
@@ -75,5 +77,19 @@ mod tests
         {
             assert!(FileTypeBox::parse(&b"isom\0\0\0\0"[..len], &mut Vec::new()).is_err());
         }
+    }
+
+    #[test]
+    fn test_display_lists_compatible_brands()
+    {
+        let ftyp = FileTypeBox::parse(b"isom\0\0\x02\0isomiso2", &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&ftyp), "Major Brand: 'isom'\nMinor Version: 512\nCompatible Brands: 'isom', 'iso2'\n");
+    }
+
+    #[test]
+    fn test_display_without_compatible_brands_omits_line()
+    {
+        let ftyp = FileTypeBox::parse(b"qt  \0\0\0\x01", &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&ftyp), "Major Brand: 'qt  '\nMinor Version: 1\n");
     }
 }

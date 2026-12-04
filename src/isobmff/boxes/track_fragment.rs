@@ -5,8 +5,9 @@ use crate::{
     byte_reader::ByteReader,
     isobmff::{
         fields::{FullBoxHeader, SampleFlags, read_versioned_u64},
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
-    }
+        table::{check_no_trailing_bytes, write_entries}
+    },
+    record::Record
 };
 
 /// Records a problem if flags outside `defined` are set
@@ -29,6 +30,12 @@ fn read_if_flag(reader: &mut ByteReader, flags: u32, flag: u32) -> Result<Option
     {
         Ok(None)
     }
+}
+
+/// Reads a 32-bit field of a record only when `flag` is set in `flags`
+fn record_field(record: &mut Record, flags: u32, flag: u32) -> Option<u32>
+{
+    (flags & flag != 0).then(|| record.u32())
 }
 
 /// Movie Fragment Header Box (mfhd)
@@ -286,24 +293,21 @@ impl TrackRunBox
         let sample_count = reader.u32()?;
         let data_offset = read_if_flag(&mut reader, flags, TRUN_DATA_OFFSET)?.map(|offset| offset as i32);
         let first_sample_flags = read_if_flag(&mut reader, flags, TRUN_FIRST_SAMPLE_FLAGS)?.map(SampleFlags);
-        let record_len = per_sample.iter().filter(|&&flag| flags & flag != 0).count() as u64 * 4;
-        check_records_fit(&reader, u64::from(sample_count) * record_len, sample_count)?;
-
-        let record_count = if record_len == 0
+        let record_len = per_sample.iter().filter(|&&flag| flags & flag != 0).count() * 4;
+        // Records without fields take no bytes: the count alone must not allocate one entry per sample
+        let samples = if record_len == 0
         {
-            0
+            Vec::new()
         }
         else
         {
-            sample_count
-        };
-        let samples = (0..record_count)
-            .map(|_| {
-                Ok(TrackRunSample {
-                    duration:           read_if_flag(&mut reader, flags, TRUN_SAMPLE_DURATION)?,
-                    size:               read_if_flag(&mut reader, flags, TRUN_SAMPLE_SIZE)?,
-                    flags:              read_if_flag(&mut reader, flags, TRUN_SAMPLE_FLAGS)?.map(SampleFlags),
-                    composition_offset: read_if_flag(&mut reader, flags, TRUN_COMPOSITION_OFFSET)?.map(|offset| {
+            reader
+                .records(sample_count, record_len)?
+                .map(|mut record| TrackRunSample {
+                    duration:           record_field(&mut record, flags, TRUN_SAMPLE_DURATION),
+                    size:               record_field(&mut record, flags, TRUN_SAMPLE_SIZE),
+                    flags:              record_field(&mut record, flags, TRUN_SAMPLE_FLAGS).map(SampleFlags),
+                    composition_offset: record_field(&mut record, flags, TRUN_COMPOSITION_OFFSET).map(|offset| {
                         if version == 1
                         {
                             i64::from(offset as i32)
@@ -314,8 +318,8 @@ impl TrackRunBox
                         }
                     })
                 })
-            })
-            .collect::<Result<Vec<_>>>()?;
+                .collect()
+        };
         check_no_trailing_bytes(&reader, problems);
         if first_sample_flags.is_some() == true && flags & TRUN_SAMPLE_FLAGS != 0
         {
@@ -434,22 +438,18 @@ impl fmt::Display for TrackRunBox
             {
                 fields.push(format!("composition offset {}", offset));
             }
-            if fields.is_empty() == true
-            {
-                "defaults".to_string()
-            }
-            else
-            {
-                fields.join(", ")
-            }
+            // Records exist only when the flags announce at least one field
+            fields.join(", ")
         })
     }
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds a FullBox payload from version, flags and 32-bit fields
     fn payload(version: u8, flags: u32, fields: &[u32]) -> Vec<u8>
@@ -531,5 +531,107 @@ mod tests
 
         TrackRunBox::parse(&payload(0, TRUN_FIRST_SAMPLE_FLAGS | TRUN_SAMPLE_FLAGS, &[1, 0, 0]), &mut problems).unwrap();
         assert_eq!(problems, ["first-sample flags and per-sample flags must not both be present"]);
+    }
+
+    #[test]
+    fn test_truncated_fixed_fields_error()
+    {
+        // Each decoder with a payload whose every field is present
+        type Decode = fn(&[u8], &mut Vec<String>) -> Result<()>;
+        let cases: [(Decode, Vec<u8>); 4] = [
+            (|data, problems| MovieFragmentHeaderBox::parse(data, problems).map(drop), payload(0, 0, &[1])),
+            (
+                |data, problems| TrackFragmentHeaderBox::parse(data, problems).map(drop),
+                payload(0, TFHD_BASE_DATA_OFFSET | TFHD_SAMPLE_DESCRIPTION_INDEX | TFHD_DEFAULT_DURATION | TFHD_DEFAULT_SIZE | TFHD_DEFAULT_FLAGS, &[
+                    1, 0, 2, 3, 4, 5, 6
+                ])
+            ),
+            (|data, problems| TrackFragmentDecodeTimeBox::parse(data, problems).map(drop), payload(1, 0, &[1, 0])),
+            (
+                |data, problems| TrackRunBox::parse(data, problems).map(drop),
+                payload(0, TRUN_DATA_OFFSET | TRUN_FIRST_SAMPLE_FLAGS | TRUN_SAMPLE_SIZE, &[1, 8, 0, 100])
+            )
+        ];
+        for (parse, payload) in cases
+        {
+            assert!(parse(&payload, &mut Vec::new()).is_ok());
+            for len in 0..payload.len()
+            {
+                assert!(parse(&payload[..len], &mut Vec::new()).is_err(), "{:?} length {}", payload, len);
+            }
+        }
+    }
+
+    #[test]
+    fn test_mfhd_and_tfdt_display()
+    {
+        let mfhd = MovieFragmentHeaderBox::parse(&payload(0, 0, &[7]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&mfhd), "Version: 0\nSequence Number: 7\n");
+        let tfdt = TrackFragmentDecodeTimeBox::parse(&payload(1, 0, &[1, 0]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&tfdt), "Version: 1\nBase Media Decode Time: 4294967296 units\n");
+    }
+
+    #[test]
+    fn test_tfhd_zero_track_id_is_reported()
+    {
+        let mut problems = Vec::new();
+        TrackFragmentHeaderBox::parse(&payload(0, 0, &[0]), &mut problems).unwrap();
+        assert_eq!(problems, ["track_ID is 0, which is not a valid track ID"]);
+    }
+
+    #[test]
+    fn test_tfhd_display_shows_flags_and_present_fields()
+    {
+        let minimal = TrackFragmentHeaderBox::parse(&payload(0, 0, &[1]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&minimal), "Version: 0\nFlags: 0x000000\nTrack ID: 1\n");
+
+        let flags = TFHD_BASE_DATA_OFFSET |
+            TFHD_SAMPLE_DESCRIPTION_INDEX |
+            TFHD_DEFAULT_DURATION |
+            TFHD_DEFAULT_SIZE |
+            TFHD_DEFAULT_FLAGS |
+            TFHD_DURATION_IS_EMPTY |
+            TFHD_DEFAULT_BASE_IS_MOOF;
+        let full = TrackFragmentHeaderBox::parse(&payload(0, flags, &[2, 0, 0x1000, 1, 512, 300, 0x0101_0000]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&full),
+            "Version: 0\nFlags: 0x03003B (duration is empty, default base is moof)\nTrack ID: 2\nBase Data Offset: 0x00001000\nSample Description Index: 1\nDefault \
+             Sample Duration: 512 units\nDefault Sample Size: 300 bytes\nDefault Sample Flags: 0x01010000 (leading 0, depends on 1, depended on 0, redundancy 0, \
+             padding 0, non-sync, priority 0)\n"
+        );
+        let empty = TrackFragmentHeaderBox::parse(&payload(0, TFHD_DURATION_IS_EMPTY, &[3]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&empty), "Version: 0\nFlags: 0x010000 (duration is empty)\nTrack ID: 3\n");
+    }
+
+    #[test]
+    fn test_trun_sizes_per_sample_or_default()
+    {
+        let sized = TrackRunBox::parse(&payload(0, TRUN_SAMPLE_SIZE, &[2, 100, 200]), &mut Vec::new()).unwrap();
+        assert_eq!((sized.size_of(1, Some(7)), sized.size_of(2, Some(7)), sized.data_len(Some(7))), (Some(200), None, Some(300)));
+        let unsized_run = TrackRunBox::parse(&payload(0, TRUN_SAMPLE_DURATION, &[2, 10, 20]), &mut Vec::new()).unwrap();
+        assert_eq!((unsized_run.size_of(1, Some(7)), unsized_run.data_len(Some(7)), unsized_run.total_size()), (Some(7), Some(14), None));
+    }
+
+    #[test]
+    fn test_trun_display_shows_totals_and_records()
+    {
+        let flags = TRUN_DATA_OFFSET | TRUN_SAMPLE_DURATION | TRUN_SAMPLE_SIZE | TRUN_COMPOSITION_OFFSET;
+        let run = TrackRunBox::parse(&payload(1, flags, &[1, (-8i32) as u32, 512, 100, (-512i32) as u32]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&run),
+            "Version: 1\nSample Count: 1\nData Offset: -8\nTotal Duration: 512 units\nTotal Size: 100 bytes\n  [1] duration 512, size 100, composition offset -512\n"
+        );
+
+        let flagged = TrackRunBox::parse(&payload(0, TRUN_FIRST_SAMPLE_FLAGS | TRUN_SAMPLE_FLAGS, &[1, 0x0200_0000, 0x0101_0000]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&flagged),
+            "Version: 0\nSample Count: 1\nFirst Sample Flags: 0x02000000 (leading 0, depends on 2, depended on 0, redundancy 0, padding 0, sync, priority 0)\n  [1] \
+             flags 0x01010000\n"
+        );
+
+        let defaults = TrackRunBox::parse(&payload(0, 0, &[3]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&defaults), "Version: 0\nSample Count: 3\nPer-Sample Fields: none; every sample uses the defaults\n");
+        let empty = TrackRunBox::parse(&payload(0, 0, &[0]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&empty), "Version: 0\nSample Count: 0\n");
     }
 }

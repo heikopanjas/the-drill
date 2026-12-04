@@ -6,7 +6,7 @@ use crate::{
     isobmff::{
         fields::{FullBoxHeader, format_uuid, read_null_terminated},
         fourcc::FourCc,
-        table::{check_no_trailing_bytes, check_records_fit}
+        table::check_no_trailing_bytes
     },
     printable::Printable
 };
@@ -98,7 +98,7 @@ impl SchemeTypeBox
         let scheme_version = reader.u32()?;
         let scheme_uri = if flags & 1 != 0
         {
-            let (uri, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "scheme URI", problems);
+            let (uri, rest) = read_null_terminated(reader.rest(), "scheme URI", problems);
             if rest.is_empty() == false
             {
                 problems.push(format!("{} bytes follow the scheme URI", rest.len()));
@@ -250,8 +250,7 @@ impl ProtectionSystemHeaderBox
         let key_ids = if version == 1
         {
             let count = reader.u32()?;
-            check_records_fit(&reader, u64::from(count) * 16, count)?;
-            (0..count).map(|_| reader.array()).collect::<Result<Vec<_>>>()?
+            reader.records(count, 16)?.map(|mut record| record.array()).collect()
         }
         else
         {
@@ -279,10 +278,11 @@ impl fmt::Display for ProtectionSystemHeaderBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     const KEY_ID: [u8; 16] = [0x10, 0x77, 0xEF, 0xEC, 0xC0, 0xB2, 0x4D, 0x02, 0xAC, 0xE3, 0x3C, 0x1E, 0x52, 0xE2, 0xFB, 0x4B];
 
@@ -333,5 +333,109 @@ mod tests
 
         assert!(ProtectionSystemHeaderBox::parse(&[&[1, 0, 0, 0][..], &KEY_ID, &[0xFF, 0xFF, 0xFF, 0xFF]].concat(), &mut Vec::new()).is_err());
         assert!(ProtectionSystemHeaderBox::parse(&[&[0, 0, 0, 0][..], &KEY_ID, &[0, 0, 0, 3, 1]].concat(), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_scheme_and_system_names()
+    {
+        let schemes = [(b"cenc", "Common Encryption, AES-CTR full sample"), (b"cbc1", "Common Encryption, AES-CBC full sample")];
+        let patterns = [(b"cens", "Common Encryption, AES-CTR subsample pattern"), (b"cbcs", "Common Encryption, AES-CBC subsample pattern")];
+        for (code, name) in schemes.into_iter().chain(patterns).chain([(b"zzzz", "other")])
+        {
+            assert_eq!(scheme_name(&FourCc(*code)), name);
+        }
+        let systems = [
+            ("edef8ba979d64acea3c827dcd51d21ed", "Widevine"),
+            ("9a04f07998404286ab92e65be0885f95", "PlayReady"),
+            ("94ce86fb07ff4f43adb893d2fa968ca2", "FairPlay"),
+            ("1077efecc0b24d02ace33c1e52e2fb4b", "W3C Common PSSH (Clear Key)"),
+            ("5e629af538da4063897797ffbd9902d4", "Marlin"),
+            ("00000000000000000000000000000000", "unknown system")
+        ];
+        for (hex, name) in systems
+        {
+            let id: Vec<u8> = (0..32).step_by(2).map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap()).collect();
+            assert_eq!(system_name(&id.try_into().unwrap()), name);
+        }
+    }
+
+    #[test]
+    fn test_schm_truncated_fields_are_errors()
+    {
+        let payload = [&[0, 0, 0, 1][..], b"cenc", &[0, 1, 0, 0]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(SchemeTypeBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_schm_bytes_after_uri_are_problems()
+    {
+        let mut problems = Vec::new();
+        let schm = SchemeTypeBox::parse(&[&[0, 0, 0, 1][..], b"cbcs", &[0, 2, 0, 1], b"urn:x\0ab"].concat(), &mut problems).unwrap();
+        assert_eq!(problems, ["2 bytes follow the scheme URI"]);
+        assert_eq!(
+            display_with_failures(&schm),
+            "Version: 0\nScheme Type: 'cbcs' (Common Encryption, AES-CBC subsample pattern)\nScheme Version: 2.1 (0x00020001)\nScheme URI: \"urn:x\"\n"
+        );
+    }
+
+    #[test]
+    fn test_frma_display()
+    {
+        assert_eq!(display_with_failures(&OriginalFormatBox::parse(b"mp4a", &mut Vec::new()).unwrap()), "Original Format: 'mp4a'\n");
+    }
+
+    #[test]
+    fn test_tenc_truncated_fields_are_errors()
+    {
+        let payload = [&[1, 0, 0, 0, 0, 0x19, 1, 0][..], &KEY_ID, &[8], &[0xAB; 8]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(TrackEncryptionBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_tenc_invalid_constant_iv_size_is_problem()
+    {
+        let mut problems = Vec::new();
+        let tenc = TrackEncryptionBox::parse(&[&[0, 0, 0, 0, 0, 0, 1, 0][..], &KEY_ID, &[4, 1, 2, 3, 4]].concat(), &mut problems).unwrap();
+        assert_eq!(tenc.constant_iv, [1, 2, 3, 4]);
+        assert_eq!(problems, ["constant IV size 4 is invalid; 8 or 16 bytes are allowed"]);
+    }
+
+    #[test]
+    fn test_tenc_display_with_pattern_and_constant_iv()
+    {
+        let tenc = TrackEncryptionBox::parse(&[&[1, 0, 0, 0, 0, 0x19, 1, 0][..], &KEY_ID, &[8], &[0xAB; 8]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&tenc),
+            "Version: 1\nPattern: 1 encrypted, 9 skipped blocks\nProtected: true\nPer-Sample IV Size: 0 bytes\nKey ID: \
+             1077efec-c0b2-4d02-ace3-3c1e52e2fb4b\nConstant IV: ABABABABABABABAB\n"
+        );
+    }
+
+    #[test]
+    fn test_pssh_truncated_fields_are_errors()
+    {
+        let payload = [&[1, 0, 0, 0][..], &KEY_ID, &[0, 0, 0, 1], &KEY_ID, &[0, 0, 0, 1, 7]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(ProtectionSystemHeaderBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_pssh_display_with_key_ids()
+    {
+        let mut problems = Vec::new();
+        let pssh = ProtectionSystemHeaderBox::parse(&[&[1, 0, 0, 0][..], &[0; 16], &[0, 0, 0, 1], &KEY_ID, &[0, 0, 0, 1, 7, 9]].concat(), &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry"]);
+        assert_eq!(
+            display_with_failures(&pssh),
+            "Version: 1\nSystem ID: 00000000-0000-0000-0000-000000000000 (unknown system)\nKey ID: 1077efec-c0b2-4d02-ace3-3c1e52e2fb4b\nData: 1 bytes\n"
+        );
     }
 }

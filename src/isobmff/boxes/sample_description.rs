@@ -41,10 +41,11 @@ impl fmt::Display for SampleDescriptionBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_prefix_versions_and_truncation()
@@ -56,5 +57,12 @@ mod tests
             assert!(SampleDescriptionBox::parse(&[0; 8][..len]).is_err(), "prefix length {} must be rejected", len);
         }
         assert!(SampleDescriptionBox::parse(&[2, 0, 0, 0, 0, 0, 0, 0]).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display()
+    {
+        let stsd = SampleDescriptionBox::parse(&[1, 0, 0, 0, 0, 0, 0, 2]).unwrap();
+        assert_eq!(display_with_failures(&stsd), "Version: 1\nEntry Count: 2\n");
     }
 }

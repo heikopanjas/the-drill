@@ -67,7 +67,7 @@ impl UrlEntryBox
     {
         let mut reader = ByteReader::new(data);
         let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "url ", &[0])?;
-        let rest = reader.bytes(reader.remaining())?;
+        let rest = reader.rest();
 
         let location = if flags & SELF_CONTAINED != 0
         {
@@ -126,7 +126,7 @@ impl UrnEntryBox
         let mut reader = ByteReader::new(data);
         let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "urn ", &[0])?;
 
-        let (name, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "name", problems);
+        let (name, rest) = read_null_terminated(reader.rest(), "name", problems);
         let location = if rest.is_empty() == true
         {
             None
@@ -158,10 +158,11 @@ impl fmt::Display for UrnEntryBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_url_self_contained_and_located()
@@ -201,5 +202,21 @@ mod tests
         }
         assert!(UrlEntryBox::parse(&[1, 0, 0, 1], &mut Vec::new()).unwrap_err().is::<Unsupported>());
         assert!(DataReferenceBox::parse(&[1, 0, 0, 0, 0, 0, 0, 0]).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display()
+    {
+        assert_eq!(display_with_failures(&DataReferenceBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1]).unwrap()), "Version: 0\nEntry Count: 1\n");
+        let mut problems = Vec::new();
+        let local = UrlEntryBox::parse(&[0, 0, 0, 1], &mut problems).unwrap();
+        assert_eq!(display_with_failures(&local), "Version: 0\nFlags: 0x000001\nLocation: (data in same file)\n");
+        let remote = UrlEntryBox::parse(b"\0\0\0\0http://x\0", &mut problems).unwrap();
+        assert_eq!(display_with_failures(&remote), "Version: 0\nFlags: 0x000000\nLocation: http://x\n");
+        let name_only = UrnEntryBox::parse(b"\0\0\0\0urn:x\0", &mut problems).unwrap();
+        assert_eq!(display_with_failures(&name_only), "Version: 0\nFlags: 0x000000\nName: urn:x\n");
+        let located = UrnEntryBox::parse(b"\0\0\0\0urn:x\0http://y\0", &mut problems).unwrap();
+        assert_eq!(display_with_failures(&located), "Version: 0\nFlags: 0x000000\nName: urn:x\nLocation: http://y\n");
+        assert!(problems.is_empty(), "{:?}", problems);
     }
 }

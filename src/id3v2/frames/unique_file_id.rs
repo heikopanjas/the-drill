@@ -59,3 +59,29 @@ impl fmt::Display for UniqueFileIdFrame
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    #[test]
+    fn test_parse_owner_and_identifier()
+    {
+        let frame = UniqueFileIdFrame::parse(b"http://www.id3.org/dummy/ufid.html\0\x01\x02\x03").unwrap();
+        assert_eq!(frame.identifier, [1, 2, 3]);
+        assert_eq!(display_with_failures(&frame), "Owner: \"http://www.id3.org/dummy/ufid.html\"\nIdentifier: 3 bytes\n");
+        assert_eq!(UniqueFileIdFrame::parse(&[&b"o\0"[..], &[7; 64]].concat()).unwrap().identifier.len(), 64);
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| UniqueFileIdFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(b""), "UFID frame data is empty");
+        assert_eq!(error(b"owner"), "UFID owner identifier not null-terminated");
+        assert_eq!(error(&[&b"o\0"[..], &[7; 65]].concat()), "UFID identifier too long (max 64 bytes)");
+    }
+}

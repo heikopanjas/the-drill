@@ -101,16 +101,13 @@ impl AvcConfigurationBox
 
         let high_profile_fields = if matches!(profile, 66 | 77 | 88) == false && reader.remaining() > 0
         {
-            let chroma = reader.u8()?;
-            let luma_depth = reader.u8()?;
-            let chroma_depth = reader.u8()?;
+            let [chroma, luma_depth, chroma_depth, extension_count] = reader.array()?;
             reserved_ok = reserved_ok && chroma & 0xFC == 0xFC && luma_depth & 0xF8 == 0xF8 && chroma_depth & 0xF8 == 0xF8;
-            let extension_count = usize::from(reader.u8()?);
             Some(AvcHighProfileFields {
                 chroma_format:                     chroma & 0x03,
                 bit_depth_luma:                    (luma_depth & 0x07) + 8,
                 bit_depth_chroma:                  (chroma_depth & 0x07) + 8,
-                sequence_parameter_set_extensions: read_parameter_sets(&mut reader, extension_count)?
+                sequence_parameter_set_extensions: read_parameter_sets(&mut reader, usize::from(extension_count))?
             })
         }
         else
@@ -198,9 +195,20 @@ impl fmt::Display for AvcConfigurationBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Returns the display line of a Main profile record with level 31 changed by `change` that starts with `label`
+    fn display_line(change: impl Fn(&mut Vec<u8>), label: &str) -> String
+    {
+        let mut data = record(77, 0xFF, &[]);
+        change(&mut data);
+        let avcc = AvcConfigurationBox::parse(&data, &mut Vec::new()).unwrap();
+        avcc.to_string().lines().find(|line| line.starts_with(label)).unwrap().to_string()
+    }
 
     /// Builds a record of `profile` with one 4-byte SPS and one 2-byte PPS, followed by `tail`
     fn record(profile: u8, length_byte: u8, tail: &[u8]) -> Vec<u8>
@@ -251,5 +259,103 @@ mod tests
         let truncated = record(77, 0xFF, &[]);
         assert!(AvcConfigurationBox::parse(&truncated[..truncated.len() - 1], &mut Vec::new()).is_err());
         assert!(AvcConfigurationBox::parse(&[0, 77, 0, 31, 0xFF, 0xE0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_truncated_record_is_an_error()
+    {
+        let data = record(100, 0xFF, &[0xFD, 0xFA, 0xFA, 1, 0, 1, 0xAA]);
+        // Without the optional high profile fields, the record ends after the picture parameter sets
+        for len in (0..data.len()).filter(|len| *len != 17)
+        {
+            let error = AvcConfigurationBox::parse(&data[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_reserved_bits_of_header_with_high_profile_fields()
+    {
+        let mut problems = Vec::new();
+        AvcConfigurationBox::parse(&record(100, 0x03, &[0xFD, 0xFA, 0xFA, 0]), &mut problems).unwrap();
+        assert_eq!(problems, ["reserved bits of the configuration record are not all set to 1"]);
+    }
+
+    #[test]
+    fn test_reserved_bits_of_high_profile_fields()
+    {
+        for tail in [[0xFC, 0xFA, 0x7A, 0], [0xFD, 0x7A, 0xFA, 0], [0x7D, 0xFA, 0xFA, 0]]
+        {
+            let mut problems = Vec::new();
+            AvcConfigurationBox::parse(&record(100, 0xFF, &tail), &mut problems).unwrap();
+            assert_eq!(problems, ["reserved bits of the configuration record are not all set to 1"], "{:?}", tail);
+        }
+    }
+
+    #[test]
+    fn test_display_with_high_profile_fields()
+    {
+        let avcc = AvcConfigurationBox::parse(&record(100, 0xFF, &[0xFD, 0xFA, 0xFA, 1, 0, 1, 0xAA]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&avcc),
+            "Configuration Version: 1\nProfile: High (100)\nProfile Compatibility: 0x00\nLevel: 3.1 (31)\nNAL Unit Length Size: 4 bytes\nSequence Parameter Sets: 1 \
+             (4 bytes)\nPicture Parameter Sets: 1 (2 bytes)\nChroma Format: 4:2:0 (1)\nBit Depth: luma 10, chroma 10\nSPS Extensions: 1 (1 bytes)\n"
+        );
+    }
+
+    #[test]
+    fn test_display_without_parameter_sets()
+    {
+        let avcc = AvcConfigurationBox::parse(&[1, 66, 0x40, 9, 0xFC, 0xE0, 0], &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&avcc),
+            "Configuration Version: 1\nProfile: Constrained Baseline (66)\nProfile Compatibility: 0x40\nLevel: 1b (9)\nNAL Unit Length Size: 1 bytes\nSequence \
+             Parameter Sets: 0\nPicture Parameter Sets: 0\n"
+        );
+    }
+
+    #[test]
+    fn test_level_1b_needs_constraint_flag_3_in_the_first_profiles()
+    {
+        let level = |profile: u8, compatibility: u8| {
+            display_line(
+                |data| {
+                    data[1] = profile;
+                    data[2] = compatibility;
+                    data[3] = 11;
+                },
+                "Level"
+            )
+        };
+        assert_eq!(level(66, 0x10), "Level: 1b (11)");
+        assert_eq!(level(88, 0x10), "Level: 1b (11)");
+        assert_eq!(level(66, 0x00), "Level: 1.1 (11)");
+        assert_eq!(level(100, 0x10), "Level: 1.1 (11)");
+    }
+
+    #[test]
+    fn test_profile_names()
+    {
+        let names: Vec<String> = (0..=u8::MAX).map(|profile| display_line(|data| data[1] = profile, "Profile:")).collect();
+        assert_eq!((names[66].as_str(), names[77].as_str(), names[88].as_str()), ("Profile: Baseline (66)", "Profile: Main (77)", "Profile: Extended (88)"));
+        assert_eq!((names[100].as_str(), names[110].as_str(), names[122].as_str()), ("Profile: High (100)", "Profile: High 10 (110)", "Profile: High 4:2:2 (122)"));
+        assert_eq!(
+            (names[244].as_str(), names[44].as_str(), names[83].as_str()),
+            ("Profile: High 4:4:4 Predictive (244)", "Profile: CAVLC 4:4:4 Intra (44)", "Profile: Scalable Baseline (83)")
+        );
+        assert_eq!(
+            (names[86].as_str(), names[118].as_str(), names[128].as_str()),
+            ("Profile: Scalable High (86)", "Profile: Multiview High (118)", "Profile: Stereo High (128)")
+        );
+        assert_eq!((names[0].as_str(), names[255].as_str()), ("Profile: unknown (0)", "Profile: unknown (255)"));
+        assert_eq!(names.iter().filter(|name| name.starts_with("Profile: unknown") == false).count(), 12);
+    }
+
+    #[test]
+    fn test_chroma_format_names()
+    {
+        let names: Vec<&str> = (0..=u8::MAX).map(chroma_format_name).collect();
+        assert_eq!(&names[..4], ["monochrome", "4:2:0", "4:2:2", "4:4:4"]);
+        assert_eq!(names[255], "4:4:4");
     }
 }

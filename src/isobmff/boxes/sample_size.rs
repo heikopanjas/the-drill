@@ -7,7 +7,7 @@ use crate::{
     byte_reader::ByteReader,
     isobmff::{
         fields::FullBoxHeader,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
@@ -44,8 +44,7 @@ impl SampleSizeBox
 
         let entry_sizes = if sample_size == 0
         {
-            check_records_fit(&reader, u64::from(sample_count) * 4, sample_count)?;
-            (0..sample_count).map(|_| reader.u32()).collect::<Result<Vec<_>>>()?
+            reader.records(sample_count, 4)?.map(|mut record| record.u32()).collect()
         }
         else
         {
@@ -77,8 +76,7 @@ impl SampleSizeBox
             return Err(anyhow!("stz2 field size {} is not 4, 8 or 16", field_size));
         }
         let table_len = (u64::from(sample_count) * u64::from(field_size)).div_ceil(8);
-        check_records_fit(&reader, table_len, sample_count)?;
-        let table = reader.bytes(table_len as usize)?;
+        let table = reader.table(table_len, sample_count)?;
 
         let entry_sizes: Vec<u32> = match field_size
         {
@@ -134,9 +132,11 @@ impl fmt::Display for SampleSizeBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_stsz_constant_and_variable()
@@ -178,5 +178,51 @@ mod tests
         assert_eq!(problems.len(), 1);
         assert!(SampleSizeBox::parse_compact(&header(12, 0), &mut Vec::new()).is_err());
         assert!(SampleSizeBox::parse_compact(&[header(16, 2), vec![0; 3]].concat(), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_fixed_fields_error()
+    {
+        let stsz = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5];
+        for len in 0..stsz.len()
+        {
+            assert!(SampleSizeBox::parse(&stsz[..len], &mut Vec::new()).is_err(), "stsz length {}", len);
+        }
+        let stz2 = [0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 1, 5];
+        for len in 0..stz2.len()
+        {
+            assert!(SampleSizeBox::parse_compact(&stz2[..len], &mut Vec::new()).is_err(), "stz2 length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_even_4_bit_table_has_no_padding_nibble()
+    {
+        let mut problems = Vec::new();
+        let four = SampleSizeBox::parse_compact(&[0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 2, 0x12], &mut problems).unwrap();
+        assert_eq!(four.entry_sizes, [1, 2]);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn test_display_constant_size()
+    {
+        let constant = SampleSizeBox::parse(&[0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&constant), "Version: 0\nSample Size: 4 bytes (constant)\nSample Count: 3\nTotal Size: 12 bytes\n");
+    }
+
+    #[test]
+    fn test_display_variable_and_compact_sizes()
+    {
+        let variable = SampleSizeBox::parse(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 7], &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&variable),
+            "Version: 0\nSample Size: Variable\nSample Count: 2 (with individual sizes)\nTotal Size: 12 bytes\n  [1] 5 bytes\n  [2] 7 bytes\n"
+        );
+        let compact = SampleSizeBox::parse_compact(&[0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 1, 9], &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&compact),
+            "Version: 0\nField Size: 8 bits (compact)\nSample Size: Variable\nSample Count: 1 (with individual sizes)\nTotal Size: 9 bytes\n  [1] 9 bytes\n"
+        );
     }
 }

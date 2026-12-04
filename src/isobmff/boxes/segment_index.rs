@@ -5,7 +5,7 @@ use crate::{
     byte_reader::ByteReader,
     isobmff::{
         fields::{FullBoxHeader, check_timescale, read_versioned_u64},
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
@@ -54,23 +54,22 @@ impl SegmentIndexBox
         let first_offset = read_versioned_u64(&mut reader, version)?;
         reader.skip(2)?; // reserved
         let count = u16::from_be_bytes(reader.array()?);
-        check_records_fit(&reader, u64::from(count) * 12, u32::from(count))?;
-
-        let references = (0..count)
-            .map(|_| {
-                let size_field = reader.u32()?;
-                let subsegment_duration = reader.u32()?;
-                let sap_field = reader.u32()?;
-                Ok(SegmentReference {
+        let references = reader
+            .records(u32::from(count), 12)?
+            .map(|mut record| {
+                let size_field = record.u32();
+                let subsegment_duration = record.u32();
+                let sap_field = record.u32();
+                SegmentReference {
                     references_index: size_field & 0x8000_0000 != 0,
                     referenced_size: size_field & 0x7FFF_FFFF,
                     subsegment_duration,
                     starts_with_sap: sap_field & 0x8000_0000 != 0,
                     sap_type: ((sap_field >> 28) & 0x7) as u8,
                     sap_delta_time: sap_field & 0x0FFF_FFFF
-                })
+                }
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         check_no_trailing_bytes(&reader, problems);
         check_timescale(timescale, problems);
 
@@ -139,13 +138,17 @@ impl SubsegmentIndexBox
         let version = FullBoxHeader::read(&mut reader, "ssix", &[0])?.version;
         let count = reader.u32()?;
         // Every subsegment has at least its 4-byte range count
-        check_records_fit(&reader, u64::from(count) * 4, count)?;
+        reader.check_records_fit(u64::from(count) * 4, count)?;
 
         let subsegments = (0..count)
             .map(|_| {
                 let range_count = reader.u32()?;
-                check_records_fit(&reader, u64::from(range_count) * 4, range_count)?;
-                (0..range_count).map(|_| Ok(SubsegmentRange { level: reader.u8()?, size: reader.u24()? })).collect::<Result<Vec<_>>>()
+                // Each range packs an 8-bit level and a 24-bit size
+                let ranges = reader.records(range_count, 4)?.map(|mut record| {
+                    let field = record.u32();
+                    SubsegmentRange { level: (field >> 24) as u8, size: field & 0x00FF_FFFF }
+                });
+                Ok(ranges.collect())
             })
             .collect::<Result<Vec<_>>>()?;
         check_no_trailing_bytes(&reader, problems);
@@ -168,9 +171,20 @@ impl fmt::Display for SubsegmentIndexBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Builds a version 0 sidx payload with reference ID 1, timescale 1000, time 5, first offset 7 and the given references
+    fn sidx_v0(references: &[[u32; 3]]) -> Vec<u8>
+    {
+        let mut payload = vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0x03, 0xE8, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0];
+        payload.extend((references.len() as u16).to_be_bytes());
+        payload.extend(references.iter().flatten().flat_map(|value| value.to_be_bytes()));
+        payload
+    }
 
     #[test]
     fn test_sidx_references_and_versions()
@@ -203,5 +217,46 @@ mod tests
         assert_eq!(ssix.subsegments, [vec![SubsegmentRange { level: 0, size: 10 }, SubsegmentRange { level: 1, size: 20 }]]);
         assert!(SubsegmentIndexBox::parse(&payload[..payload.len() - 1], &mut Vec::new()).is_err());
         assert!(SubsegmentIndexBox::parse(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_sidx_truncated_payload_errors()
+    {
+        let payload = sidx_v0(&[[1, 2, 3]]);
+        for len in 0..payload.len()
+        {
+            assert!(SegmentIndexBox::parse(&payload[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+        assert_eq!(SegmentIndexBox::parse(&payload[..30], &mut Vec::new()).unwrap_err().to_string(), "1 entries need 12 bytes, but only 6 remain");
+    }
+
+    #[test]
+    fn test_sidx_display_describes_references()
+    {
+        let sidx = SegmentIndexBox::parse(&sidx_v0(&[[0x8000_0040, 90, 0x0000_0003], [0x0000_1000, 30, 0xA000_0002]]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&sidx),
+            "Version: 0\nReference ID: 1\nTimescale: 1000 units/second\nEarliest Presentation Time: 5 units\nFirst Offset: 7\nReference Count: 2\n  [1] index 64 \
+             bytes, duration 90, no SAP at start, SAP delta 3\n  [2] media 4096 bytes, duration 30, starts with SAP type 2, SAP delta 2\n"
+        );
+    }
+
+    #[test]
+    fn test_ssix_truncated_payload_errors()
+    {
+        let payload = [&[0, 0, 0, 0, 0, 0, 0, 2][..], &[0, 0, 0, 1, 3, 0, 1, 0], &[0, 0, 0, 0]].concat();
+        assert_eq!(SubsegmentIndexBox::parse(&payload, &mut Vec::new()).unwrap().subsegments, [vec![SubsegmentRange { level: 3, size: 256 }], vec![]]);
+        for len in 0..payload.len()
+        {
+            assert!(SubsegmentIndexBox::parse(&payload[..len], &mut Vec::new()).is_err(), "length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_ssix_display_lists_ranges_per_subsegment()
+    {
+        let payload = [&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2][..], &[0, 0, 0, 10, 1, 0, 0, 20]].concat();
+        let ssix = SubsegmentIndexBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&ssix), "Version: 0\nSubsegment Count: 1\n  [1] level 0: 10 bytes, level 1: 20 bytes\n");
     }
 }

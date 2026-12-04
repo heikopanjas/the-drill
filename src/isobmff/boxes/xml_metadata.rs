@@ -37,7 +37,7 @@ impl XmlBox
     {
         let mut reader = ByteReader::new(data);
         FullBoxHeader::read(&mut reader, "xml ", &[0])?;
-        let bytes = reader.bytes(reader.remaining())?;
+        let bytes = reader.rest();
         let text = match bytes
         {
             | [0xFE, 0xFF, rest @ ..] | [0xFF, 0xFE, rest @ ..] =>
@@ -108,9 +108,11 @@ impl fmt::Display for XmlBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_utf8_utf16_and_binary()
@@ -131,5 +133,34 @@ mod tests
         assert_eq!(XmlBox::parse_binary(&[0, 0, 0, 0, 1, 2], &mut problems).unwrap().to_string(), "Binary XML: 2 bytes (not decoded)\n");
         XmlBox::parse_text(&[0, 0, 0, 0, 0xFE, 0xFF, 0xD8, 0x00, 0], &mut problems).unwrap();
         assert_eq!(problems, ["UTF-16 XML has an odd number of bytes", "XML is not valid UTF-16"]);
+    }
+
+    #[test]
+    fn test_truncated_or_unsupported_header_fails()
+    {
+        for len in 0..4
+        {
+            let header = &[0, 0, 0, 0][..len];
+            assert!(XmlBox::parse_text(header, &mut Vec::new()).is_err(), "length {}", len);
+            assert!(XmlBox::parse_binary(header, &mut Vec::new()).is_err(), "length {}", len);
+        }
+        assert_eq!(XmlBox::parse_text(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().to_string(), "xml  version 1 is not supported");
+        assert_eq!(XmlBox::parse_binary(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().to_string(), "bxml version 1 is not supported");
+    }
+
+    #[test]
+    fn test_display_long_text_is_summarized()
+    {
+        let long = XmlBox::parse_text(&[&[0, 0, 0, 0][..], &[b'x'; 201]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&long), format!("XML: 201 bytes\nText: \"{}\" ... 1 more characters\n", "x".repeat(200)));
+    }
+
+    #[test]
+    fn test_display_big_endian_utf16_text()
+    {
+        let mut problems = Vec::new();
+        let xml = XmlBox::parse_text(&[0, 0, 0, 0, 0xFE, 0xFF, 0, b'<', 0, b'c', 0, b'>', 0, 0], &mut problems).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(display_with_failures(&xml), "XML: 3 bytes\nText: \"<c>\"\n");
     }
 }

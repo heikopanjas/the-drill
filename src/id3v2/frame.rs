@@ -182,7 +182,7 @@ impl Id3v2Frame
                 Id3v2FrameContent::Text(text_frame)
             }
             // URL link frames (no encoding to validate)
-            | id if id.starts_with('W') == true && id != "WXXX" => Id3v2FrameContent::Url(UrlFrame::parse(&self.data)?),
+            | id if id.starts_with('W') == true && id != "WXXX" => Id3v2FrameContent::Url(UrlFrame::parse(&self.data)),
             // User-defined frames
             | "TXXX" =>
             {
@@ -300,5 +300,114 @@ impl fmt::Display for Id3v2Frame
 
         writeln!(f)?; // Add newline at the end of frame display
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Builds a frame with `data` and decodes its content for `version`
+    fn parse(id: &str, version: u8, data: &[u8]) -> (Id3v2Frame, Result<()>)
+    {
+        let mut frame = Id3v2Frame::new(id.to_string(), [0, 0, 0, data.len() as u8], data.len() as u32, 0, FrameOffset::File(10));
+        frame.data = data.to_vec();
+        let mut session = DissectSession::default();
+        let mut context = FrameContext {
+            version_major: version,
+            depth:         0,
+            path:          id.to_string(),
+            offset:        frame.offset,
+            data_offset:   Some(20),
+            session:       &mut session
+        };
+        let result = frame.parse_content(&mut context);
+        (frame, result)
+    }
+
+    /// Returns the error of decoding a frame for `version`
+    fn error(id: &str, version: u8, data: &[u8]) -> String
+    {
+        parse(id, version, data).1.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn test_offset_display_and_value()
+    {
+        assert_eq!(FrameOffset::File(0x1A).to_string(), "0x0000001A");
+        assert_eq!(FrameOffset::Decoded(18).to_string(), "0x00000012 (in decoded data)");
+        assert_eq!(FrameOffset::Decoded(18).value(), 18);
+    }
+
+    #[test]
+    fn test_encodings_of_other_version_are_rejected()
+    {
+        assert_eq!(error("TIT2", 3, b"\x03title"), "Text encoding Utf8 is not valid for ID3v2.3");
+        assert_eq!(error("TXXX", 3, b"\x03key\0value"), "Text encoding Utf8 is not valid for ID3v2.3");
+        assert_eq!(error("WXXX", 3, b"\x02\0\0https://example.com"), "Text encoding Utf16Be is not valid for ID3v2.3");
+        assert_eq!(error("COMM", 3, b"\x03engdesc\0text"), "Text encoding Utf8 is not valid for ID3v2.3");
+        assert_eq!(error("APIC", 3, b"\x03image/png\0\x03\0"), "Text encoding Utf8 is not valid for ID3v2.3");
+    }
+
+    #[test]
+    fn test_malformed_typed_frames_error()
+    {
+        assert_eq!(error("TXXX", 4, b""), "User text frame data is empty");
+        assert_eq!(error("WXXX", 4, b""), "User URL frame data is empty");
+        assert_eq!(error("USLT", 4, b""), "Comment frame data too short");
+        assert_eq!(error("APIC", 4, b""), "Picture frame data too short");
+        assert_eq!(error("UFID", 4, b""), "UFID frame data is empty");
+        assert_eq!(error("CHAP", 4, b""), "Chapter frame data is empty");
+        assert_eq!(error("CTOC", 4, b""), "Table of contents frame data is empty");
+    }
+
+    #[test]
+    fn test_text_and_url_accessors()
+    {
+        let decoded = |id: &str, data: &[u8]| parse(id, 4, data).0;
+        assert_eq!(decoded("TIT2", b"\x03title").get_text(), Some("title"));
+        assert_eq!(decoded("TXXX", b"\x03key\0value").get_text(), Some("value"));
+        assert_eq!(decoded("COMM", b"\x03engdesc\0comment").get_text(), Some("comment"));
+        assert_eq!(decoded("WOAR", b"https://example.com/artist").get_url(), Some("https://example.com/artist"));
+        assert_eq!(decoded("WXXX", b"\x03desc\0https://example.com").get_url(), Some("https://example.com"));
+
+        let identifier = decoded("UFID", b"owner\0id");
+        assert_eq!((identifier.get_text(), identifier.get_url()), (None, None));
+    }
+
+    #[test]
+    fn test_frames_without_decoder_are_binary()
+    {
+        // PCNT is defined but has no decoder; TYER is defined only for ID3v2.3
+        for (id, version) in [("PCNT", 4), ("TYER", 4)]
+        {
+            let (frame, result) = parse(id, version, &[0, 0, 0, 1]);
+            assert!(result.is_ok());
+            assert!(matches!(frame.content, Some(Id3v2FrameContent::Binary)), "{}", id);
+            assert_eq!(display_with_failures(frame.content.as_ref().unwrap()), "");
+        }
+    }
+
+    #[test]
+    fn test_display_title_flags_and_content()
+    {
+        let title = "Frame: TIT2 (Title/songname/content description) - Size: 6 bytes";
+        let content = "    Encoding: UTF-8\n    Value: \"title\"\n\n";
+        let (mut frame, _) = parse("TIT2", 4, b"\x03title");
+        assert_eq!(display_with_failures(&frame), format!("{}\n{}", title, content));
+
+        // A status flag adds no format description
+        frame.flags = 0x4000;
+        assert_eq!(display_with_failures(&FrameTitle(&frame)), format!("{} - Flags: 0x4000", title));
+
+        frame.flags = 0x0040;
+        frame.format.group_id = Some(9);
+        assert_eq!(display_with_failures(&frame), format!("{} - Flags: 0x0040 (group 9)\n{}", title, content));
+
+        frame.content = None;
+        assert_eq!(display_with_failures(&frame), format!("{} - Flags: 0x0040 (group 9)\n", title));
     }
 }

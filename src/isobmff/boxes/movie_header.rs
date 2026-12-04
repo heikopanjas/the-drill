@@ -74,10 +74,11 @@ impl fmt::Display for MovieHeaderBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     /// Builds a complete mvhd payload with distinct values
     fn mvhd_payload(version: u8, timescale: u32, next_track_id: u32) -> Vec<u8>
@@ -156,5 +157,16 @@ mod tests
         let mut payload = mvhd_payload(1, 1000, 2);
         payload[0] = 2;
         assert!(MovieHeaderBox::parse(&payload, &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display()
+    {
+        let mvhd = MovieHeaderBox::parse(&mvhd_payload(0, 1000, 2), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&mvhd),
+            "Version: 0\nCreation Time: 10 (Mac epoch)\nModification Time: 20 (Mac epoch)\nTimescale: 1000 units/second\nDuration: 3000 units (3.00 \
+             seconds)\nPreferred Rate: 1.00\nPreferred Volume: 1.00\nMatrix: identity\nNext Track ID: 2\n"
+        );
     }
 }

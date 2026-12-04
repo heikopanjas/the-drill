@@ -2,8 +2,8 @@ use std::fmt;
 
 use crate::{
     Result,
-    byte_reader::ByteReader,
-    isobmff::table::{check_no_trailing_bytes, read_table_header, write_entries}
+    isobmff::table::{check_no_trailing_bytes, read_table, write_entries},
+    record::Records
 };
 
 /// Run of consecutive samples that share one value: a duration in `stts`, a composition offset in `ctts`
@@ -20,13 +20,13 @@ fn total_samples(runs: &[SampleRun]) -> u64
     runs.iter().map(|run| u64::from(run.sample_count)).sum()
 }
 
-/// Reads `count` runs of a 32-bit sample count and a 32-bit value, which is signed when `signed` is true
-fn read_runs(reader: &mut ByteReader, count: u32, signed: bool) -> Result<Vec<SampleRun>>
+/// Reads runs of a 32-bit sample count and a 32-bit value, which is signed when `signed` is true
+fn read_runs(records: Records, signed: bool) -> Vec<SampleRun>
 {
-    (0..count)
-        .map(|_| {
-            let sample_count = reader.u32()?;
-            let raw = reader.u32()?;
+    records
+        .map(|mut record| {
+            let sample_count = record.u32();
+            let raw = record.u32();
             let value = if signed == true
             {
                 i64::from(raw as i32)
@@ -35,7 +35,7 @@ fn read_runs(reader: &mut ByteReader, count: u32, signed: bool) -> Result<Vec<Sa
             {
                 i64::from(raw)
             };
-            Ok(SampleRun { sample_count, value })
+            SampleRun { sample_count, value }
         })
         .collect()
 }
@@ -59,8 +59,8 @@ impl TimeToSampleBox
     /// Returns an error if the declared entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "stts", &[0], |_| 8)?;
-        let entries = read_runs(&mut reader, count, false)?;
+        let (header, records, reader) = read_table(data, "stts", &[0], |_| 8)?;
+        let entries = read_runs(records, false);
         check_no_trailing_bytes(&reader, problems);
         Ok(TimeToSampleBox { version: header.version, entries })
     }
@@ -109,8 +109,8 @@ impl CompositionOffsetBox
     /// Returns an error if the declared entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "ctts", &[0, 1], |_| 8)?;
-        let entries = read_runs(&mut reader, count, header.version == 1)?;
+        let (header, records, reader) = read_table(data, "ctts", &[0, 1], |_| 8)?;
+        let entries = read_runs(records, header.version == 1);
         check_no_trailing_bytes(&reader, problems);
         Ok(CompositionOffsetBox { version: header.version, entries })
     }
@@ -146,10 +146,11 @@ impl fmt::Display for CompositionOffsetBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     /// Builds a table payload with the given version and (count, value) runs
     fn runs_payload(version: u8, runs: &[(u32, u32)]) -> Vec<u8>
@@ -210,5 +211,31 @@ mod tests
         assert_eq!(v1.entries[0].value, -2);
         assert_eq!(v1.total_samples(), 3);
         assert!(CompositionOffsetBox::parse(&runs_payload(2, &[]), &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_stts_display_shows_totals_and_runs()
+    {
+        let stts = TimeToSampleBox::parse(&runs_payload(0, &[(100, 1000), (1, 500)]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&stts),
+            "Version: 0\nEntry Count: 2 time-to-sample entries\nTotal Samples: 101\nTotal Duration: 100500 units\n  [1] 100 samples x 1000 units\n  [2] 1 samples x \
+             500 units\n"
+        );
+    }
+
+    #[test]
+    fn test_ctts_display_names_the_offset_signedness()
+    {
+        let v0 = CompositionOffsetBox::parse(&runs_payload(0, &[(3, 7)]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&v0),
+            "Version: 0 (unsigned offsets)\nEntry Count: 1 composition offset entries\nTotal Samples: 3\n  [1] 3 samples with offset 7 units\n"
+        );
+        let v1 = CompositionOffsetBox::parse(&runs_payload(1, &[(3, (-2i32) as u32)]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&v1),
+            "Version: 1 (signed offsets)\nEntry Count: 1 composition offset entries\nTotal Samples: 3\n  [1] 3 samples with offset -2 units\n"
+        );
     }
 }

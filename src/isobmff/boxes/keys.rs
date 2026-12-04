@@ -8,7 +8,7 @@ use crate::{
     isobmff::{
         fields::{FullBoxHeader, decode_utf8},
         fourcc::FourCc,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     },
     printable::Printable
 };
@@ -53,7 +53,7 @@ impl KeysBox
         let version = FullBoxHeader::read(&mut reader, "keys", &[0])?.version;
         let count = reader.u32()?;
         // Every key has at least its 8-byte header, which bounds the count before anything is allocated
-        check_records_fit(&reader, u64::from(count) * 8, count)?;
+        reader.check_records_fit(u64::from(count) * 8, count)?;
 
         let keys = (1..=count)
             .map(|index| {
@@ -97,10 +97,11 @@ impl fmt::Display for MetadataItemKey
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     /// Builds a keys payload from `mdta` key names
     fn keys_payload(names: &[&str]) -> Vec<u8>
@@ -138,5 +139,43 @@ mod tests
         assert!(KeysBox::parse(&short_key, &mut Vec::new()).is_err());
         assert!(KeysBox::parse(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], &mut Vec::new()).is_err());
         assert!(KeysBox::parse(&[1, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_parse_truncated_count_fails()
+    {
+        for len in 4..8
+        {
+            let error = KeysBox::parse(&keys_payload(&[])[..len], &mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), format!("Need 4 bytes at offset 4, only {} remain", len - 4));
+        }
+    }
+
+    #[test]
+    fn test_parse_key_after_oversized_key_fails()
+    {
+        // The count check passes, but the first key takes the bytes the second key needs for its size or namespace
+        let mut missing_size = keys_payload(&["12345678"]);
+        missing_size[7] = 2;
+        let error = KeysBox::parse(&missing_size, &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "Need 4 bytes at offset 24, only 0 remain");
+
+        let missing_namespace = keys_payload(&["1234", ""]);
+        let error = KeysBox::parse(&missing_namespace[..24], &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "Need 4 bytes at offset 24, only 0 remain");
+    }
+
+    #[test]
+    fn test_display_lists_keys()
+    {
+        let keys = KeysBox::parse(&keys_payload(&["title", "make"]), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&keys), "Version: 0\nEntry Count: 2 keys\n  [1] 'mdta' title\n  [2] 'mdta' make\n");
+    }
+
+    #[test]
+    fn test_display_item_key_names_key_and_index()
+    {
+        let item_key = MetadataItemKey { index: 3, key: MetadataKey { namespace: FourCc(*b"mdta"), name: "make".to_string() } };
+        assert_eq!(display_with_failures(&item_key), "Key: 'mdta' make (index 3)\n");
     }
 }

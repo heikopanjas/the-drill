@@ -54,6 +54,15 @@ pub trait MediaDissector
     /// Returns an error if reading the source fails
     fn dissect(&self, source: &mut dyn ReadSeek, options: &DissectOptions, session: &mut DissectSession) -> Result<DissectedFormat>;
 
+    /// Get a descriptive name for this dissector
+    fn name(&self) -> &'static str;
+}
+
+/// Dissector whose format is recognized from the content of a source
+///
+/// Every dissector except the unknown-format fallback, which is chosen when no other format is recognized.
+pub trait DetectableDissector: MediaDissector
+{
     /// Checks whether `source`, positioned at its start, holds this dissector's format
     ///
     /// A source too short for the format is not an error; it is simply not this format.
@@ -62,12 +71,10 @@ pub trait MediaDissector
     ///
     /// Returns an error if reading the source fails
     fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>;
-
-    /// Get a descriptive name for this dissector
-    fn name(&self) -> &'static str;
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;

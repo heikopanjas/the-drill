@@ -177,11 +177,13 @@ impl DissectSession
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use anyhow::{Context, anyhow};
 
     use super::*;
+    use crate::test_fixtures::write_with_failures;
 
     #[test]
     fn test_push_keeps_error_cause_chain()
@@ -218,12 +220,13 @@ mod tests
     fn test_limit_exceeded_reports_first_location_once()
     {
         let mut session = DissectSession::default();
+        session.report.push(DiagnosticKind::Malformed, "z", 0, "node limit");
         session.limit_exceeded("a", 1, "node limit");
         session.limit_exceeded("b", 2, "node limit");
         session.limit_exceeded("c", 3, "byte limit");
 
         let paths: Vec<&str> = session.report.diagnostics().iter().map(|d| d.path.as_str()).collect();
-        assert_eq!(paths, ["a", "c"]);
+        assert_eq!(paths, ["z", "a", "c"]);
     }
 
     #[test]
@@ -231,10 +234,13 @@ mod tests
     {
         let mut report = DissectReport::default();
         report.push(DiagnosticKind::Malformed, "moov/mvhd", 0x1C, "too short");
-        let mut out = Vec::new();
-        report.write_to(&mut out).unwrap();
+        report.push(DiagnosticKind::Unsupported, "moov/meta", 0x30, "version 1");
+        report.push(DiagnosticKind::LimitExceeded, "free", 0x40, "byte limit");
 
-        let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("malformed 'moov/mvhd' at offset 0x0000001C: too short"));
+        assert_eq!(
+            write_with_failures(|out| report.write_to(out)),
+            "✗ malformed 'moov/mvhd' at offset 0x0000001C: too short\n! unsupported 'moov/meta' at offset 0x00000030: version 1\n! limit exceeded 'free' at offset \
+             0x00000040: byte limit\n"
+        );
     }
 }

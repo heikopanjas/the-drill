@@ -101,9 +101,11 @@ impl fmt::Display for AttachedPictureFrame
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds an APIC payload from its parts
     fn apic_payload(encoding: u8, description: &[u8], picture: &[u8]) -> Vec<u8>
@@ -141,5 +143,44 @@ mod tests
         assert!(AttachedPictureFrame::parse(&apic_payload(1, &[0xFF, 0xFE, 0x41, 0x00], &[])).is_err());
         assert!(AttachedPictureFrame::parse(&[0, b'i', b'm']).is_err());
         assert!(AttachedPictureFrame::parse(&[0, b'i', 0]).is_err());
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| AttachedPictureFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(&[0]), "Picture frame data too short");
+        assert_eq!(error(&apic_payload(4, b"\0", &[])), "Unknown text encoding: 4");
+        assert_eq!(error(&apic_payload(2, &[0xD8, 0x00, 0x00, 0x00], &[])), "Invalid UTF-16 sequence");
+    }
+
+    #[test]
+    fn test_picture_type_descriptions()
+    {
+        let frame = AttachedPictureFrame::parse(&apic_payload(0, b"\0", &[])).unwrap();
+        let description = |picture_type: u8| AttachedPictureFrame { picture_type, ..frame.clone() }.picture_type_description();
+        let descriptions: Vec<&str> = (0..=u8::MAX).map(description).collect();
+        assert_eq!(descriptions[0x00], "Other");
+        assert_eq!(descriptions[0x03], "Cover (front)");
+        assert_eq!(descriptions[0x11], "A bright coloured fish");
+        assert_eq!(descriptions[0x14], "Publisher/Studio logotype");
+        // Types 0x00 to 0x14 are defined and distinct; every later type is unknown
+        let defined: std::collections::HashSet<&str> = descriptions[..=0x14].iter().copied().collect();
+        assert_eq!(defined.len(), 0x15);
+        assert!(defined.contains("Unknown") == false);
+        assert!(descriptions[0x15..].iter().all(|&name| name == "Unknown"));
+    }
+
+    #[test]
+    fn test_display_with_and_without_description()
+    {
+        let frame = AttachedPictureFrame::parse(&apic_payload(0, b"cover\0", &[0xFF, 0xD8])).unwrap();
+        assert_eq!(
+            display_with_failures(&frame),
+            "Encoding: ISO-8859-1\nMIME type: image/png\nPicture type: 3 (Cover (front))\nDescription: \"cover\"\nData size: 2 bytes\n"
+        );
+
+        let frame = AttachedPictureFrame::parse(&apic_payload(3, b"\0", &[])).unwrap();
+        assert_eq!(display_with_failures(&frame), "Encoding: UTF-8\nMIME type: image/png\nPicture type: 3 (Cover (front))\nData size: 0 bytes\n");
     }
 }

@@ -171,11 +171,16 @@ impl<'a> Items<'a>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
 
-    use crate::{cli::DissectOptions, dissect::dissect_source, test_fixtures::sample_item_file};
+    use crate::{
+        cli::DissectOptions,
+        dissect::dissect_source,
+        test_fixtures::{ftyp, full_box_payload, isobmff_box, sample_item_file}
+    };
 
     /// Dissects `bytes` and returns the diagnostic messages
     fn messages(bytes: Vec<u8>) -> Vec<String>
@@ -203,5 +208,75 @@ mod tests
         let findings = messages(sample_item_file(1, 2, 100));
         assert_eq!(findings.len(), 1);
         assert!(findings[0].starts_with("meta/iloc: an extent of item 1 ends at "), "{:?}", findings);
+    }
+
+    /// Builds a file with one image `meta` box holding `children` after its handler
+    fn items_file(children: &[Vec<u8>]) -> Vec<u8>
+    {
+        let hdlr = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"pict", &[0; 12], b"\0"].concat()));
+        [ftyp(), isobmff_box(b"meta", &[&full_box_payload(0, 0, &[])[..], &hdlr, &children.concat()].concat())].concat()
+    }
+
+    /// Builds a version 2 `infe` box for an `hvc1` item
+    fn infe(id: u8) -> Vec<u8>
+    {
+        isobmff_box(b"infe", &full_box_payload(2, 0, &[&[0, id, 0, 0][..], b"hvc1", b"\0"].concat()))
+    }
+
+    /// Builds an `iinf` box holding `entries`
+    fn iinf(entries: &[Vec<u8>]) -> Vec<u8>
+    {
+        isobmff_box(b"iinf", &[&full_box_payload(0, 0, &[0, entries.len() as u8])[..], &entries.concat()].concat())
+    }
+
+    /// One `iloc` item: ID, construction method and (offset, length) extents
+    type LocatedItem<'a> = (u8, u8, &'a [(u32, u32)]);
+
+    /// Builds a version 1 `iloc` box with 4-byte offsets and lengths
+    fn iloc(items: &[LocatedItem]) -> Vec<u8>
+    {
+        let mut payload = vec![0x44, 0x00, 0, items.len() as u8];
+        for (id, method, extents) in items
+        {
+            payload.extend([0, *id, 0, *method, 0, 0, 0, extents.len() as u8]);
+            payload.extend(extents.iter().flat_map(|(offset, length)| [offset.to_be_bytes(), length.to_be_bytes()].concat()));
+        }
+        isobmff_box(b"iloc", &full_box_payload(1, 0, &payload))
+    }
+
+    #[test]
+    fn test_entries_without_other_item_boxes_have_no_findings()
+    {
+        assert!(messages(items_file(&[iinf(&[infe(1), infe(2)])])).is_empty());
+    }
+
+    #[test]
+    fn test_duplicate_entries_are_reported()
+    {
+        let undecoded = isobmff_box(b"infe", &full_box_payload(2, 0, &[0, 3]));
+        assert_eq!(messages(items_file(&[iinf(&[infe(1), infe(1), undecoded])])), [
+            "meta/iinf/infe: 6-byte payload: Need 2 bytes at offset 6, only 0 remain", "meta/iinf: item ID 1 has more than one item information entry"
+        ]);
+    }
+
+    #[test]
+    fn test_references_to_unknown_items_are_reported()
+    {
+        let iref = isobmff_box(b"iref", &[&full_box_payload(0, 0, &[])[..], &isobmff_box(b"cdsc", &[0, 1, 0, 1, 0, 7])].concat());
+        let ipma = isobmff_box(b"ipma", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 6, 1, 0x00]));
+        let iprp = isobmff_box(b"iprp", &[isobmff_box(b"ipco", &[]), ipma].concat());
+        assert_eq!(messages(items_file(&[iinf(&[infe(1)]), iloc(&[(5, 0, &[])]), iref, iprp])), [
+            "meta/iloc: iloc locates item 5, which has no item information entry",
+            "meta/iref: 'cdsc' reference of item 1 names an item without an item information entry",
+            "meta/iprp/ipma: ipma assigns properties to item 6, which has no item information entry"
+        ]);
+    }
+
+    #[test]
+    fn test_extent_beyond_idat_is_reported()
+    {
+        // Item 2 is constructed from other items, so only the idat extent of item 1 is checked
+        let children = [iinf(&[infe(1), infe(2)]), iloc(&[(2, 2, &[(0, 99)]), (1, 1, &[(0, 8)])]), isobmff_box(b"idat", &[0; 4])];
+        assert_eq!(messages(items_file(&children)), ["meta/iloc: an extent of item 1 ends at 8, beyond the 4 bytes of the idat"]);
     }
 }

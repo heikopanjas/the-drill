@@ -75,18 +75,59 @@ impl fmt::Display for AlacSpecificBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// ALAC configuration: 4096-sample frames, 16 bits, stereo, 1 Mbit/s, 44.1 kHz
+    fn payload() -> Vec<u8>
+    {
+        [&[0, 0, 0, 0, 0, 0, 0x10, 0, 0, 16, 40, 10, 14, 2, 0, 255][..], &[0; 4], &[0, 0x0F, 0x42, 0x40], &[0, 0, 0xAC, 0x44]].concat()
+    }
 
     #[test]
     fn test_fields_and_problems()
     {
-        let payload = [&[0, 0, 0, 0, 0, 0, 0x10, 0, 0, 16, 40, 10, 14, 2, 0, 255][..], &[0; 4], &[0, 0x0F, 0x42, 0x40], &[0, 0, 0xAC, 0x44]].concat();
+        let payload = payload();
         let mut problems = Vec::new();
         let alac = AlacSpecificBox::parse(&payload, &mut problems).unwrap();
         assert_eq!((alac.frame_length, alac.bit_depth, alac.channels, alac.max_run, alac.avg_bit_rate, alac.sample_rate), (4096, 16, 2, 255, 1_000_000, 44100));
         assert!(problems.is_empty());
         assert!(AlacSpecificBox::parse(&payload[..27], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_payload_is_an_error()
+    {
+        let payload = payload();
+        for len in 0..payload.len()
+        {
+            let error = AlacSpecificBox::parse(&payload[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_unknown_compatible_version_and_trailing_bytes_are_problems()
+    {
+        let mut payload = payload();
+        payload[8] = 1;
+        payload.push(0);
+        let mut problems = Vec::new();
+        AlacSpecificBox::parse(&payload, &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry", "compatible version 1 is unknown; ALAC decoders support version 0"]);
+    }
+
+    #[test]
+    fn test_display_lists_every_field()
+    {
+        let alac = AlacSpecificBox::parse(&payload(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&alac),
+            "Version: 0\nFrame Length: 4096 samples\nCompatible Version: 0\nBit Depth: 16\nRice Parameters: pb 40, mb 10, kb 14\nChannels: 2\nMax Run: 255, Max \
+             Frame Bytes: 0\nAverage Bit Rate: 1000000 bits/s\nSample Rate: 44100 Hz\n"
+        );
     }
 }

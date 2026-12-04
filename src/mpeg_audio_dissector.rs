@@ -4,7 +4,7 @@ use crate::{
     diagnostic::DissectSession,
     dissection::DissectedFormat,
     id3v2::tools::detect_mpeg_sync,
-    media_dissector::{MediaDissector, ReadSeek, read_up_to}
+    media_dissector::{DetectableDissector, MediaDissector, ReadSeek, read_up_to}
 };
 
 /// Recognizes MPEG audio that starts with a frame sync and carries no ID3v2 tag
@@ -25,13 +25,16 @@ impl MediaDissector for MpegAudioDissector
         Ok(DissectedFormat::MpegAudio)
     }
 
-    fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
-    {
-        Ok(detect_mpeg_sync(&read_up_to(source, 2)?))
-    }
-
     fn name(&self) -> &'static str
     {
         "MPEG Audio Detector"
+    }
+}
+
+impl DetectableDissector for MpegAudioDissector
+{
+    fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
+    {
+        Ok(detect_mpeg_sync(&read_up_to(source, 2)?))
     }
 }

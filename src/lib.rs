@@ -2,6 +2,8 @@
 
 // Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
 #![allow(clippy::bool_comparison)]
+// Test modules are excluded from coverage measurement with `#[coverage(off)]`, which needs this nightly feature.
+#![cfg_attr(test, feature(coverage_attribute))]
 
 mod bit_reader;
 mod byte_reader;
@@ -18,6 +20,7 @@ mod limits;
 mod media_dissector;
 mod mpeg_audio_dissector;
 mod printable;
+mod record;
 #[cfg(test)] mod test_fixtures;
 mod unknown_dissector;
 
@@ -43,6 +46,7 @@ macro_rules! require {
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::cell::Cell;

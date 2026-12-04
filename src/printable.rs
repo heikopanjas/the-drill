@@ -29,9 +29,11 @@ impl fmt::Display for Printable<'_>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_escapes_control_and_bidi_characters_only()
@@ -40,5 +42,6 @@ mod tests
         assert_eq!(Printable("line\nbreak\ttab").to_string(), "line\\nbreak\\ttab");
         assert_eq!(Printable("\u{1b}[31mred").to_string(), "\\u{1b}[31mred");
         assert_eq!(Printable("abc\u{202e}def").to_string(), "abc\\u{202e}def");
+        assert_eq!(display_with_failures(&Printable("a\u{7}b")), "a\\u{7}b");
     }
 }

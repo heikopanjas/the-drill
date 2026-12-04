@@ -219,15 +219,12 @@ fn extended_header(buffer: &[u8], version_major: u8, problems: &mut Vec<String>)
     {
         return Err(anyhow!("Extended header size {} is below the 6-byte minimum", declared_size));
     }
-    if frames_start > buffer.len()
-    {
-        return Err(anyhow!("Extended header size {} exceeds the {}-byte tag", declared_size, buffer.len()));
-    }
 
     let mut header = ExtendedHeader { declared_size, frames_start, is_update: false, crc: None, restrictions: None, padding_size: None };
     if version_major == 4
     {
-        read_v4_extended_flags(&mut reader, &mut header, problems)?;
+        let [flag_byte_count, flags] = fixed_fields::<2>(&mut reader, &header, buffer.len())?;
+        read_v4_extended_flags(flag_byte_count, flags, &mut reader, &mut header, problems)?;
         let consumed = buffer.len() - reader.remaining();
         if consumed != declared_size
         {
@@ -236,12 +233,13 @@ fn extended_header(buffer: &[u8], version_major: u8, problems: &mut Vec<String>)
     }
     else
     {
-        let flags = u16::from_be_bytes(reader.array()?);
+        let [flags_high, flags_low, padding_size @ ..] = fixed_fields::<6>(&mut reader, &header, buffer.len())?;
+        let flags = u16::from_be_bytes([flags_high, flags_low]);
         if flags & 0x7FFF != 0
         {
             problems.push(format!("undefined extended header flags 0x{:04X} are set", flags & 0x7FFF));
         }
-        header.padding_size = Some(reader.u32()?);
+        header.padding_size = Some(u32::from_be_bytes(padding_size));
         header.crc = if flags & 0x8000 != 0
         {
             Some(reader.u32()?)
@@ -266,15 +264,30 @@ fn extended_header(buffer: &[u8], version_major: u8, problems: &mut Vec<String>)
     Ok(header)
 }
 
-/// Reads the ID3v2.4 flag byte count, flags and per-flag data into `header`
-fn read_v4_extended_flags(reader: &mut ByteReader, header: &mut ExtendedHeader, problems: &mut Vec<String>) -> Result<()>
+/// Reads the `N` bytes after the size field of `header`, which every extended header of its version contains
+///
+/// Reading them is part of checking that the extended header lies within the tag: a tag that ends within these bytes also
+/// ends within the extended header, whose declared size covers them.
+///
+/// # Errors
+///
+/// Returns an error if the extended header extends beyond the `tag_len`-byte tag
+fn fixed_fields<const N: usize>(reader: &mut ByteReader, header: &ExtendedHeader, tag_len: usize) -> Result<[u8; N]>
 {
-    let flag_byte_count = reader.u8()?;
+    match (reader.array::<N>(), header.frames_start <= tag_len)
+    {
+        | (Ok(fields), true) => Ok(fields),
+        | _ => Err(anyhow!("Extended header size {} exceeds the {}-byte tag", header.declared_size, tag_len))
+    }
+}
+
+/// Checks the ID3v2.4 flag byte count and reads the per-flag data of `flags` into `header`
+fn read_v4_extended_flags(flag_byte_count: u8, flags: u8, reader: &mut ByteReader, header: &mut ExtendedHeader, problems: &mut Vec<String>) -> Result<()>
+{
     if flag_byte_count != 1
     {
         return Err(anyhow!("Extended header declares {} flag bytes, ID3v2.4 requires 1", flag_byte_count));
     }
-    let flags = reader.u8()?;
     if flags & 0x8F != 0
     {
         problems.push(format!("undefined extended header flags 0x{:02X} are set", flags & 0x8F));
@@ -563,6 +576,7 @@ pub fn parse_embedded_frames(frame_data: &[u8], data_position: usize, parent: &m
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
@@ -572,7 +586,7 @@ mod tests
         diagnostic::DiagnosticKind::{LimitExceeded, Malformed, Unsupported},
         id3v2::{frame::Id3v2FrameContent, tag::FLAG_FOOTER},
         limits::{Budget, DissectLimits},
-        test_fixtures::{chap_payload, ctoc_payload, id3_frame, id3_tag}
+        test_fixtures::{chap_payload, ctoc_payload, id3_frame, id3_tag, read_with_failures}
     };
 
     /// Dissects `bytes` with every output section enabled and returns the tag and session
@@ -874,6 +888,15 @@ mod tests
     }
 
     #[test]
+    fn test_empty_tag_has_no_body()
+    {
+        let (tag, session) = dissect(&id3_tag(3, 0, &[]));
+        assert_eq!(tag.size(), 0);
+        assert!(tag.body.is_none());
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
     fn test_source_without_tag_returns_none()
     {
         let mut session = DissectSession::default();
@@ -1027,5 +1050,140 @@ mod tests
         let unsynchronised = flagged_frame(b"CHAP", 0x0002, &chap_payload(&id3_frame(4, b"TIT2", b"\x03x")));
         let (tag, _) = dissect(&id3_tag(4, 0, &unsynchronised));
         assert_eq!(sub_frames(&frames(&tag)[0])[0].offset, FrameOffset::Decoded(18));
+    }
+
+    /// Returns every diagnostic as displayed
+    fn messages(session: &DissectSession) -> Vec<String>
+    {
+        session.report.diagnostics().iter().map(ToString::to_string).collect()
+    }
+
+    /// Returns the error of decoding each proper prefix of an extended header
+    fn prefix_errors(header: &[u8], version_major: u8) -> Vec<String>
+    {
+        (0..header.len()).map(|len| extended_header(&header[..len], version_major, &mut Vec::new()).unwrap_err().to_string()).collect()
+    }
+
+    #[test]
+    fn test_truncated_v3_extended_header_errors()
+    {
+        // The CRC flag is set, so four CRC bytes follow the padding size although the declared size is 6
+        let header = [0, 0, 0, 6, 0x80, 0x00, 0, 0, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF];
+        let expected: Vec<String> = (0..header.len())
+            .map(|len| match len
+            {
+                | 0..4 => format!("Need 4 bytes at offset 0, only {} remain", len),
+                | 4..10 => format!("Extended header size 6 exceeds the {}-byte tag", len),
+                | _ => format!("Need 4 bytes at offset 10, only {} remain", len - 10)
+            })
+            .collect();
+        assert_eq!(prefix_errors(&header, 3), expected);
+
+        let mut problems = Vec::new();
+        assert_eq!(extended_header(&header, 3, &mut problems).unwrap().crc, Some(0xDEAD_BEEF));
+        assert_eq!(problems, ["extended header size is 6, but its flags require 10"]);
+    }
+
+    #[test]
+    fn test_truncated_v4_extended_header_errors()
+    {
+        // The update flag carries a length byte after the 6 declared bytes
+        let header = [0, 0, 0, 6, 1, 0x40, 0];
+        let expected: Vec<String> = (0..header.len())
+            .map(|len| match len
+            {
+                | 0..4 => format!("Need 4 bytes at offset 0, only {} remain", len),
+                | 4..6 => format!("Extended header size 6 exceeds the {}-byte tag", len),
+                | _ => "Need 1 bytes at offset 6, only 0 remain".to_string()
+            })
+            .collect();
+        assert_eq!(prefix_errors(&header, 4), expected);
+
+        let mut problems = Vec::new();
+        assert!(extended_header(&header, 4, &mut problems).unwrap().is_update);
+        assert_eq!(problems, ["extended header contents take 7 bytes, but its size is 6"]);
+
+        // Restrictions announce one data byte that is missing
+        let error = extended_header(&[0, 0, 0, 7, 1, 0x10, 1], 4, &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "Need 1 bytes at offset 7, only 0 remain");
+        let error = extended_header(&[0, 0, 0, 10, 1, 0, 0, 0], 4, &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "Extended header size 10 exceeds the 8-byte tag");
+    }
+
+    #[test]
+    fn test_extended_header_flag_problems()
+    {
+        let mut problems = Vec::new();
+        extended_header(&[0, 0, 0, 6, 0x40, 0x01, 0, 0, 0, 0], 3, &mut problems).unwrap();
+        assert_eq!(problems, ["undefined extended header flags 0x4001 are set"]);
+
+        let mut problems = Vec::new();
+        extended_header(&[0, 0, 0, 6, 1, 0x81], 4, &mut problems).unwrap();
+        assert_eq!(problems, ["undefined extended header flags 0x81 are set"]);
+
+        // A CRC byte with its most significant bit set, and a CRC above 32 bits
+        for crc in [[0x00, 0x80, 0x00, 0x00, 0x00], [0x10, 0x00, 0x00, 0x00, 0x00]]
+        {
+            let mut problems = Vec::new();
+            extended_header(&[&[0, 0, 0, 12, 1, 0x20, 5][..], &crc].concat(), 4, &mut problems).unwrap();
+            assert_eq!(problems, ["extended header CRC is not a valid 35-bit synchsafe CRC-32"]);
+        }
+    }
+
+    #[test]
+    fn test_extended_header_diagnostics_in_tag()
+    {
+        // Undefined flags are reported and the frames are walked; an invalid header leaves the frame start unknown
+        let extended = [0x00, 0x00, 0x00, 0x06, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let (tag, session) = dissect(&id3_tag(3, FLAG_EXTENDED_HEADER, &[&extended[..], &id3_frame(3, b"TIT2", b"\x00t")].concat()));
+        assert_eq!(frames(&tag).len(), 1);
+        assert_eq!(messages(&session), ["malformed 'extended header' at offset 0x0000000A: undefined extended header flags 0x4000 are set"]);
+
+        let (tag, session) = dissect(&id3_tag(4, FLAG_EXTENDED_HEADER, &[0, 0, 0, 6, 2, 0, 0, 0]));
+        let body = tag.body.as_ref().unwrap();
+        assert!(body.extended_header.is_none());
+        assert!(body.frames.is_empty());
+        assert_eq!(body.padding_offset, None);
+        assert_eq!(messages(&session), ["malformed 'extended header' at offset 0x0000000A: Extended header declares 2 flag bytes, ID3v2.4 requires 1"]);
+    }
+
+    #[test]
+    fn test_matching_declared_padding_is_accepted()
+    {
+        let extended = [0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04];
+        let body = [&extended[..], &id3_frame(3, b"TIT2", b"\x00t"), &[0; 4]].concat();
+        let (tag, session) = dissect(&id3_tag(3, FLAG_EXTENDED_HEADER, &body));
+        assert_eq!(tag.body.as_ref().unwrap().padding_len, 4);
+        assert!(session.report.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn test_footer_identifier_is_checked()
+    {
+        let header = id3_tag(4, FLAG_FOOTER, &id3_frame(4, b"TIT2", b"\x03t"));
+        let footer = [&b"ID3"[..], &header[3..10]].concat();
+        let (_, session) = dissect(&[header, footer].concat());
+        assert_eq!(messages(&session), ["malformed 'tag footer' at offset 0x00000016: footer identifier is [49, 44, 33] instead of '3DI'"]);
+    }
+
+    #[test]
+    fn test_frames_of_the_newer_version_in_v3_and_frame_problems()
+    {
+        let (_, session) = dissect(&id3_tag(3, 0, &id3_frame(3, b"TDRC", b"\x002026")));
+        assert_eq!(messages(&session), ["unsupported 'TDRC' at offset 0x0000000A: 'TDRC' is defined only for ID3v2.4; its data is shown as binary"]);
+
+        let (tag, session) = dissect(&id3_tag(4, 0, &flagged_frame(b"TIT2", 0x0010, b"\x03t")));
+        assert_eq!(frames(&tag)[0].get_text(), Some("t"));
+        assert_eq!(messages(&session), ["malformed 'TIT2' at offset 0x0000000A: undefined frame flags 0x0010 are set"]);
+    }
+
+    #[test]
+    fn test_read_failures_are_errors()
+    {
+        let header = id3_tag(4, FLAG_FOOTER, &id3_frame(4, b"TIT2", b"\x03t"));
+        let footer = [&b"3DI"[..], &header[3..10]].concat();
+        let bytes = [header, footer].concat();
+        let tag = read_with_failures(&bytes, |source| dissect_tag(source, &DissectOptions::ALL, &mut DissectSession::default()));
+        assert_eq!(frames(&tag.unwrap())[0].get_text(), Some("t"));
     }
 }

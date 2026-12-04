@@ -228,6 +228,7 @@ pub fn decode_utf16_string(data: &[u8], encoding: TextEncoding) -> Result<String
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
@@ -289,5 +290,53 @@ mod tests
     fn test_decode_odd_length_utf16_errors()
     {
         assert!(decode_text_with_encoding(&[0x00, 0x41, 0x00], TextEncoding::Utf16Be).is_err());
+    }
+
+    #[test]
+    fn test_encoding_bytes_names_and_versions()
+    {
+        let names: Vec<Option<String>> = (0..=u8::MAX).map(|byte| TextEncoding::from_byte(byte).ok().map(|encoding| encoding.to_string())).collect();
+        assert_eq!(names[..4], [Some("ISO-8859-1".to_string()), Some("UTF-16 with BOM".to_string()), Some("UTF-16BE".to_string()), Some("UTF-8".to_string())]);
+        assert!(names[4..].iter().all(Option::is_none));
+        assert_eq!(TextEncoding::from_byte(4).unwrap_err().to_string(), "Unknown text encoding: 4");
+
+        let valid_for_v3: Vec<bool> = (0..4).map(|byte| TextEncoding::from_byte(byte).unwrap().is_valid_for_version(3)).collect();
+        assert_eq!(valid_for_v3, [true, true, false, false]);
+        assert!(TextEncoding::Utf8.is_valid_for_version(4));
+    }
+
+    #[test]
+    fn test_decode_skips_empty_strings()
+    {
+        let (primary, strings) = decode_text_with_encoding(b"\0a\0\0b\0", TextEncoding::Iso88591).unwrap();
+        assert_eq!(primary, "a");
+        assert_eq!(strings, ["a", "b"]);
+    }
+
+    #[test]
+    fn test_split_invalid_parts_error()
+    {
+        assert_eq!(split_terminated_text(&[0x41], TextEncoding::Utf16Be).unwrap_err().to_string(), "UTF-16 data length must be even");
+        assert_eq!(split_terminated_text(&[0x00, 0x41, 0x00, 0x00, 0x41], TextEncoding::Utf16Be).unwrap_err().to_string(), "UTF-16 data length must be even");
+    }
+
+    #[test]
+    fn test_utf16_without_bom_is_big_endian()
+    {
+        let decode = |data: &[u8]| decode_utf16_string(data, TextEncoding::Utf16Bom).map_err(|error| error.to_string());
+        assert_eq!(decode(&[]), Ok(String::new()));
+        assert_eq!(decode(&[0x00, 0x41]), Ok("A".to_string()));
+        assert_eq!(decode(&[0xFF, 0x00]), Ok("\u{FF00}".to_string()));
+        assert_eq!(decode(&[0xFE, 0x00]), Ok("\u{FE00}".to_string()));
+        assert_eq!(decode(&[0x41]), Err("UTF-16 data length must be even".to_string()));
+        assert_eq!(decode(&[0xD8, 0x00]), Err("Invalid UTF-16 sequence".to_string()));
+    }
+
+    #[test]
+    fn test_utf16_decoding_rejects_single_byte_encodings()
+    {
+        assert_eq!(decode_utf16_string(b"ab", TextEncoding::Iso88591).unwrap_err().to_string(), "Invalid UTF-16 encoding");
+        assert_eq!(decode_text_with_encoding_simple(b"\xE9", TextEncoding::Iso88591).unwrap(), "\u{e9}");
+        assert_eq!(decode_text_with_encoding_simple(b"\xC3\xA9", TextEncoding::Utf8).unwrap(), "\u{e9}");
     }
 }

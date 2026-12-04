@@ -6,7 +6,7 @@ use crate::{
     diagnostic::DissectSession,
     dissection::DissectedFormat,
     id3v2::{tag::TAG_HEADER_SIZE, tools::detect_id3v2_version, walker::dissect_tag},
-    media_dissector::{MediaDissector, ReadSeek, read_up_to}
+    media_dissector::{DetectableDissector, MediaDissector, ReadSeek, read_up_to}
 };
 
 /// ID3v2.3 dissector for MP3 files
@@ -25,13 +25,42 @@ impl MediaDissector for Id3v23Dissector
         Ok(DissectedFormat::Id3v2(tag))
     }
 
+    fn name(&self) -> &'static str
+    {
+        "ID3v2.3 Dissector"
+    }
+}
+
+impl DetectableDissector for Id3v23Dissector
+{
     fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
     {
         Ok(detect_id3v2_version(&read_up_to(source, TAG_HEADER_SIZE)?).is_some_and(|(major, _minor)| major == 3))
     }
+}
 
-    fn name(&self) -> &'static str
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use std::io::Cursor;
+
+    use super::*;
+    use crate::test_fixtures::sample_id3_tag;
+
+    #[test]
+    fn test_handles_only_id3v2_3_tags()
     {
-        "ID3v2.3 Dissector"
+        assert!(Id3v23Dissector.can_handle(&mut Cursor::new(sample_id3_tag(3))).unwrap());
+        assert!(Id3v23Dissector.can_handle(&mut Cursor::new(sample_id3_tag(4))).unwrap() == false);
+        assert!(Id3v23Dissector.can_handle(&mut Cursor::new(b"ID3")).unwrap() == false);
+    }
+
+    #[test]
+    fn test_dissect_without_tag_errors()
+    {
+        // A forced format reaches the dissector without detection
+        let error = Id3v23Dissector.dissect(&mut Cursor::new(b"plain text"), &DissectOptions::ALL, &mut DissectSession::default()).unwrap_err();
+        assert_eq!(error.to_string(), "The source does not start with an ID3v2 tag");
     }
 }

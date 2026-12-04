@@ -68,9 +68,39 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+  coverage:
+    name: Coverage gate
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Installs the toolchain and components pinned in rust-toolchain.toml, including llvm-tools
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.8.7
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-coverage-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
+
+      # Fails unless every line, region, function and branch of the production code is covered
+      - name: Check coverage
+        run: scripts/coverage.sh
+
   build:
     name: Build (${{ matrix.os }})
-    needs: test
+    needs: [test, coverage]
     strategy:
       matrix:
         include:

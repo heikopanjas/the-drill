@@ -5,25 +5,19 @@ use crate::{
     cli::FormatOverride,
     id3v2::{Id3v23Dissector, Id3v24Dissector},
     isobmff::IsobmffDissector,
-    media_dissector::{MediaDissector, ReadSeek},
+    media_dissector::{DetectableDissector, MediaDissector, ReadSeek},
     mpeg_audio_dissector::MpegAudioDissector,
     unknown_dissector::UnknownDissector
 };
 
 /// Format dissectors in order of detection preference; tagged and structured formats come before the MPEG sync check
-const DISSECTORS: [&dyn MediaDissector; 4] = [&Id3v23Dissector, &Id3v24Dissector, &IsobmffDissector, &MpegAudioDissector];
+const DISSECTORS: [&dyn DetectableDissector; 4] = [&Id3v23Dissector, &Id3v24Dissector, &IsobmffDissector, &MpegAudioDissector];
 
 /// Builder for creating the appropriate dissector based on file content
 pub struct DissectorBuilder;
 
 impl DissectorBuilder
 {
-    /// Create a new dissector builder
-    pub fn new() -> Self
-    {
-        Self
-    }
-
     /// Returns the dissector for `format`, or detects it from the content of `source`
     ///
     /// Falls back to the unknown-format dissector when no format matches, including sources too short for any format.
@@ -60,15 +54,8 @@ impl DissectorBuilder
     }
 }
 
-impl Default for DissectorBuilder
-{
-    fn default() -> Self
-    {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
@@ -79,7 +66,7 @@ mod tests
     /// Returns the media type detected for `bytes`
     fn detect(bytes: &[u8]) -> &'static str
     {
-        DissectorBuilder::new().build_for_file(&mut Cursor::new(bytes), None).unwrap().media_type()
+        DissectorBuilder.build_for_file(&mut Cursor::new(bytes), None).unwrap().media_type()
     }
 
     #[test]
@@ -158,7 +145,11 @@ mod tests
     fn test_format_override_skips_detection()
     {
         let bytes = id3_tag(4, 0, &id3_frame(4, b"TIT2", b"\x03t"));
-        let dissector = DissectorBuilder::new().build_for_file(&mut Cursor::new(bytes), Some(FormatOverride::Isobmff)).unwrap();
+        let dissector = DissectorBuilder.build_for_file(&mut Cursor::new(&bytes), Some(FormatOverride::Isobmff)).unwrap();
         assert_eq!(dissector.media_type(), "ISOBMFF");
+        let dissector = DissectorBuilder.build_for_file(&mut Cursor::new(&bytes), Some(FormatOverride::Id3v23)).unwrap();
+        assert_eq!(dissector.name(), "ID3v2.3 Dissector");
+        let dissector = DissectorBuilder.build_for_file(&mut Cursor::new(&bytes), Some(FormatOverride::Id3v24)).unwrap();
+        assert_eq!(dissector.name(), "ID3v2.4 Dissector");
     }
 }

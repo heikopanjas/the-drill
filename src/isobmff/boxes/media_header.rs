@@ -61,10 +61,11 @@ impl fmt::Display for MediaHeaderBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     /// Builds a complete mdhd payload
     fn mdhd_payload(version: u8, timescale: u32, duration_all_ones: bool, language: u16) -> Vec<u8>
@@ -145,5 +146,16 @@ mod tests
         let mut payload = mdhd_payload(0, 1, false, 0x55C4);
         payload[0] = 3;
         assert!(MediaHeaderBox::parse(&payload, &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display()
+    {
+        let mdhd = MediaHeaderBox::parse(&mdhd_payload(1, 48000, false, 0x15C7), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&mdhd),
+            "Version: 1\nCreation Time: 1 (Mac epoch)\nModification Time: 2 (Mac epoch)\nTimescale: 48000 units/second\nDuration: 48000 units (1.00 \
+             seconds)\nLanguage: eng\n"
+        );
     }
 }

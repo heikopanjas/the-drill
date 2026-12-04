@@ -39,8 +39,7 @@ use crate::{
         sample_entry::sample_entry_kind,
         track_check::{check_track_references, check_tracks}
     },
-    media_dissector::{MediaDissector, ReadSeek, source_len},
-    require
+    media_dissector::{DetectableDissector, MediaDissector, ReadSeek, source_len}
 };
 
 /// Wrapper for displaying box with verbose option
@@ -446,11 +445,14 @@ impl IsobmffDissector
     /// Returns an error if the header is truncated, or the size is smaller than the header or extends beyond the parent
     fn parse_box_header(header: &[u8], available: u64) -> Result<BoxHeader>
     {
-        require!(header.len() >= 8, Err(anyhow!("Truncated box header: only {} bytes left in parent", available)));
-
-        let mut reader = ByteReader::new(header);
-        let size_32 = reader.u32()?;
-        let box_type = FourCc(reader.array()?);
+        let Some((&[s0, s1, s2, s3, t0, t1, t2, t3], rest)) = header.split_first_chunk::<8>()
+        else
+        {
+            return Err(anyhow!("Truncated box header: only {} bytes left in parent", available));
+        };
+        let size_32 = u32::from_be_bytes([s0, s1, s2, s3]);
+        let box_type = FourCc([t0, t1, t2, t3]);
+        let mut reader = ByteReader::new(rest);
 
         let (size, mut header_size) = match size_32
         {
@@ -725,7 +727,10 @@ impl MediaDissector for IsobmffDissector
         check_items(&boxes, file_size, &mut session.report);
         Ok(DissectedFormat::Isobmff(boxes))
     }
+}
 
+impl DetectableDissector for IsobmffDissector
+{
     fn can_handle(&self, source: &mut dyn ReadSeek) -> Result<bool>
     {
         let file_len = source_len(source)?;
@@ -758,15 +763,16 @@ impl MediaDissector for IsobmffDissector
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
 
     use super::*;
     use crate::{
-        isobmff::{content::MetaBox, itunes_metadata::ItunesContent},
+        isobmff::{r#box::get_box_description, content::MetaBox, itunes_metadata::ItunesContent},
         limits::{Budget, DissectLimits},
-        test_fixtures::{ftyp, full_box_payload, isobmff_box, raw_box_header, sample_isobmff_file, visual_sample_entry}
+        test_fixtures::{ftyp, full_box_payload, isobmff_box, raw_box_header, sample_isobmff_file, visual_sample_entry, write_with_failures}
     };
 
     /// Runs the box walker over a whole in-memory file with custom limits
@@ -948,6 +954,17 @@ mod tests
     }
 
     #[test]
+    fn test_truncated_text_and_timecode_entries_are_malformed()
+    {
+        for (handler, format) in [(b"text", b"tx3g"), (b"text", b"wvtt"), (b"tmcd", b"tmcd")]
+        {
+            let (_, session) = walk(&media_with_entries(handler, 0, &[isobmff_box(format, &[0, 0, 0, 0])]));
+            let path = format!("mdia/minf/stbl/stsd/{}", FourCc(*format));
+            assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, path.as_str())]);
+        }
+    }
+
+    #[test]
     fn test_walk_zero_sized_sample_entries_are_malformed()
     {
         // Review probe stsd-zero: previously produced three identical entries from one header. Entries are now child
@@ -1054,6 +1071,34 @@ mod tests
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Unsupported, "mdia/minf/stbl/stsd/mp4a")]);
     }
 
+    /// Decodes a byte string literal body whose first byte may be written as a `\\xHH` escape
+    fn unescape(text: &str) -> Vec<u8>
+    {
+        match text.strip_prefix("\\x")
+        {
+            | Some(escaped) => [&[u8::from_str_radix(&escaped[..2], 16).unwrap()][..], &escaped.as_bytes()[2..]].concat(),
+            | None => text.as_bytes().to_vec()
+        }
+    }
+
+    #[test]
+    fn test_every_named_box_type_is_described_and_in_the_fuzz_dictionary()
+    {
+        let mut named = named_box_types();
+        for code in &named
+        {
+            assert!(get_box_description(code) != "Unknown Box Type", "'{}' has no description", code);
+        }
+
+        let mut dictionary: Vec<FourCc> = include_str!("../../fuzz/isobmff.dict")
+            .lines()
+            .map(|line| FourCc(<[u8; 4]>::try_from(unescape(line.trim_matches('"')).as_slice()).expect("four-character entry")))
+            .collect();
+        named.sort_by_key(|code| *code.as_bytes());
+        dictionary.sort_by_key(|code| *code.as_bytes());
+        assert_eq!(named, dictionary, "regenerate fuzz/isobmff.dict with the command in fuzz/run.sh");
+    }
+
     /// Returns the box types named in the description table of box.rs
     fn named_box_types() -> Vec<FourCc>
     {
@@ -1065,12 +1110,7 @@ mod tests
         {
             let literal = &rest[start + 2..];
             let end = literal.find('"').expect("unterminated literal");
-            let text = &literal[..end];
-            let bytes: Vec<u8> = match text.strip_prefix("\\x")
-            {
-                | Some(escaped) => [&[u8::from_str_radix(&escaped[..2], 16).unwrap()][..], &escaped.as_bytes()[2..]].concat(),
-                | None => text.as_bytes().to_vec()
-            };
+            let bytes = unescape(&literal[..end]);
             if let Ok(code) = <[u8; 4]>::try_from(bytes.as_slice()) &&
                 types.contains(&FourCc(code)) == false
             {
@@ -1563,6 +1603,106 @@ mod tests
         assert!(matches!(&items[0].content, Some(IsobmffContent::MetadataItemKey(item)) if item.key.name == "com.apple.quicktime.title"));
         assert!(items[1].content.is_none());
         assert_eq!(diagnostics(&session), [(DiagnosticKind::Malformed, "meta/ilst/\\x00\\x00\\x00\\x02")]);
+    }
+
+    /// Returns files that between them decode every content kind the sample files lack, each with the box type to check
+    fn every_content_kind() -> Vec<(&'static [u8; 4], Vec<u8>)>
+    {
+        let fields = |values: &[u32]| -> Vec<u8> { values.iter().flat_map(|value| value.to_be_bytes()).collect() };
+        let streaminfo = [&[0x80, 0, 0, 34][..], &[0x10, 0, 0x10, 0], &[0; 6], &[0x0A, 0xC4, 0x42, 0xF0], &[0; 20]].concat();
+        let hvcc = [1, 0x01, 0x60, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 0x5D, 0xF0, 0, 0xFC, 0xFD, 0xF8, 0xF8, 0, 0, 0x0F, 0];
+        let clap = fields(&[16, 1, 16, 1, 0, 1, 0, 1]);
+        let alac = isobmff_box(b"alac", &full_box_payload(0, 0, &[&[0, 0, 0x10, 0, 0, 16, 40, 10, 14, 2, 0, 255][..], &[0; 12]].concat()));
+        let audio_prefix = [&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0][..], &[0; 6], &[0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0]].concat();
+        let keys = [&fields(&[0, 1, 8 + 25])[..], b"mdta", b"com.apple.quicktime.title"].concat();
+        let mdta = isobmff_box(b"hdlr", &full_box_payload(0, 0, &[&[0; 4][..], b"mdta", &[0; 12], b"\0"].concat()));
+        let indexed = isobmff_box(b"ilst", &isobmff_box(&[0, 0, 0, 1], &data_box(1, 0, b"Clip")));
+        let freeform = |child: Vec<u8>| isobmff_box(b"ilst", &isobmff_box(b"----", &child));
+        let mut zero_reference = visual_sample_entry(b"avc1", &[]);
+        zero_reference[15] = 0;
+
+        vec![
+            (b"nmhd", isobmff_box(b"nmhd", &full_box_payload(0, 0, &[]))),
+            (b"smhd", isobmff_box(b"smhd", &full_box_payload(0, 0, &[0; 4]))),
+            (b"esds", isobmff_box(b"esds", &full_box_payload(0, 0, &[3, 3, 0, 1, 0]))),
+            (b"ipro", isobmff_box(b"ipro", &full_box_payload(0, 0, &[0, 0]))),
+            (b"keys", isobmff_box(b"meta", &[full_box_payload(0, 0, &[]), mdta, isobmff_box(b"keys", &keys), indexed].concat())),
+            (b"stdp", isobmff_box(b"stdp", &full_box_payload(0, 0, &[0, 1]))),
+            (b"padb", isobmff_box(b"padb", &full_box_payload(0, 0, &[0, 0, 0, 1, 0x11]))),
+            (b"stsh", isobmff_box(b"stsh", &full_box_payload(0, 0, &fields(&[1, 1, 1])))),
+            (b"subs", isobmff_box(b"subs", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 4, 0, 0, 0, 0, 0, 0]))),
+            (b"irot", isobmff_box(b"irot", &[1])),
+            (b"imir", isobmff_box(b"imir", &[0])),
+            (b"auxC", isobmff_box(b"auxC", &full_box_payload(0, 0, b"urn:mpeg:hevc:2015:auxid:1\0"))),
+            (b"xml ", isobmff_box(b"xml ", &full_box_payload(0, 0, b"<a/>"))),
+            (b"bxml", isobmff_box(b"bxml", &full_box_payload(0, 0, &[1, 2]))),
+            (b"hvcC", isobmff_box(b"hvcC", &hvcc)),
+            (b"av1C", isobmff_box(b"av1C", &[0x81, 0, 0x0C, 0])),
+            (b"vpcC", isobmff_box(b"vpcC", &full_box_payload(1, 0, &[0, 10, 0x82, 1, 1, 1, 0, 0]))),
+            (b"dac3", isobmff_box(b"dac3", &[0x10, 0x3D, 0xE0])),
+            (b"dec3", isobmff_box(b"dec3", &[0x18, 0x00, 0x20, 0x0F, 0x00])),
+            (b"dOps", isobmff_box(b"dOps", &[0, 2, 0, 0, 0, 0, 0xBB, 0x80, 0, 0, 0])),
+            (b"dfLa", isobmff_box(b"dfLa", &full_box_payload(0, 0, &streaminfo))),
+            (b"alac", media_with_entries(b"soun", 0, &[isobmff_box(b"alac", &[audio_prefix, alac].concat())])),
+            (b"clap", isobmff_box(b"clap", &clap)),
+            (b"mdcv", isobmff_box(b"mdcv", &[0; 24])),
+            (b"clli", isobmff_box(b"clli", &[0, 1, 0, 1])),
+            (b"gmin", isobmff_box(b"gmin", &full_box_payload(0, 0, &[0; 12]))),
+            (b"tcmi", isobmff_box(b"tcmi", &full_box_payload(0, 0, &[&[0; 20][..], &[0]].concat()))),
+            (b"clef", isobmff_box(b"clef", &full_box_payload(0, 0, &[0; 8]))),
+            (b"chan", isobmff_box(b"chan", &full_box_payload(0, 0, &[0; 12]))),
+            (b"enda", isobmff_box(b"enda", &[0, 1])),
+            (b"cprt", isobmff_box(b"cprt", &full_box_payload(0, 0, &[0x55, 0xC4, b'x', 0]))),
+            (b"\xA9nam", isobmff_box(b"udta", &isobmff_box(b"\xA9nam", &[0, 1, 0x55, 0xC4, b'x']))),
+            (b"mean", freeform(isobmff_box(b"mean", &full_box_payload(0, 0, b"com.apple.iTunes")))),
+            (b"name", freeform(isobmff_box(b"name", &full_box_payload(0, 0, b"MOOD")))),
+            (b"ctts", isobmff_box(b"ctts", &full_box_payload(0, 0, &fields(&[1, 1, 0])))),
+            (b"stss", isobmff_box(b"stss", &full_box_payload(0, 0, &fields(&[1, 1])))),
+            (b"stz2", isobmff_box(b"stz2", &full_box_payload(0, 0, &[0, 0, 0, 8, 0, 0, 0, 1, 5]))),
+            (b"co64", isobmff_box(b"co64", &full_box_payload(0, 0, &fields(&[1, 0, 8])))),
+            (b"ssix", isobmff_box(b"ssix", &full_box_payload(0, 0, &[0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 4]))),
+            (b"chap", isobmff_box(b"tref", &isobmff_box(b"chap", &[0, 0, 0, 2]))),
+            (b"urn ", isobmff_box(b"urn ", &full_box_payload(0, 0, b"urn:x\0"))),
+            (b"uuid", isobmff_box(b"uuid", &[&[0x11; 16][..], b"abcd"].concat())),
+            (b"avc1", media_with_entries(b"vide", 0, &[zero_reference])),
+            (b"tx3g", media_with_entries(b"text", 0, &[isobmff_box(b"tx3g", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &[0; 30]].concat())])),
+            (b"wvtt", media_with_entries(b"text", 0, &[isobmff_box(b"wvtt", &[0, 0, 0, 0, 0, 0, 0, 1])])),
+            (b"tmcd", media_with_entries(b"tmcd", 0, &[isobmff_box(b"tmcd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &[0; 8], &fields(&[2500, 100]), &[25, 0]].concat())])),
+            (b"data", isobmff_box(b"ilst", &isobmff_box(b"covr", &data_box(14, 0, &[0; IMAGE_DUMP_LIMIT as usize + 1])))),
+        ]
+    }
+
+    #[test]
+    fn test_every_content_kind_is_decoded_and_rendered()
+    {
+        for (box_type, bytes) in every_content_kind()
+        {
+            let (boxes, _) = walk(&bytes);
+            let target = flatten(&boxes).into_iter().find(|b| b.box_type == box_type).expect("target box");
+            assert!(target.content.is_some() || box_type == b"uuid", "'{}' was not decoded", target.box_type);
+
+            let output = write_with_failures(|out| render_boxes(&boxes, &DissectOptions::ALL, out));
+            assert!(output.contains(target.get_description()), "{}", output);
+        }
+    }
+
+    #[test]
+    fn test_render_shows_only_the_selected_sections_and_hides_technical_boxes()
+    {
+        let (boxes, _) = walk(&[ftyp(), isobmff_box(b"free", &[]), isobmff_box(b"moov", &[])].concat());
+        let only = |show_header, show_data| DissectOptions { show_header, show_data, show_verbose: false, show_dump: false, ..DissectOptions::ALL };
+
+        let header = write_with_failures(|out| render_boxes(&boxes, &only(true, false), out));
+        assert!(header.contains("Major Brand") && header.contains("Box Structure") == false, "{}", header);
+        let data = write_with_failures(|out| render_boxes(&boxes, &only(false, true), out));
+        assert!(data.starts_with("Box Structure:") && data.contains("moov") && data.contains("free") == false, "{}", data);
+    }
+
+    #[test]
+    fn test_header_without_file_type_box_has_no_brands()
+    {
+        let output = write_with_failures(|out| render_boxes(&[], &DissectOptions::ALL, out));
+        assert_eq!(output, "\nISO Base Media File Format Header:\n\nBox Structure:\n\n");
     }
 
     #[test]

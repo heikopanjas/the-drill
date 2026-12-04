@@ -29,14 +29,17 @@ impl fmt::Display for Indented<'_>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_indents_non_empty_lines_only()
     {
         assert_eq!(Indented { content: &"a\n\nb", indent: "  " }.to_string(), "  a\n\n  b\n");
         assert!(Indented { content: &"", indent: "  " }.to_string().is_empty());
+        assert_eq!(display_with_failures(&Indented { content: &"a\n\nb", indent: "  " }), "  a\n\n  b\n");
     }
 }

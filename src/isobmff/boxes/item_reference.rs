@@ -48,11 +48,12 @@ impl ItemReferenceBox
         {
             let size = reader.u32()? as usize;
             let reference_type = FourCc(reader.array()?);
-            if size < 8 || size - 8 > reader.remaining()
+            let Some(body) = size.checked_sub(8).and_then(|len| reader.bytes(len).ok())
+            else
             {
                 return Err(anyhow!("'{}' reference box size {} does not fit the {} bytes left in iref", reference_type, size, reader.remaining() + 8));
-            }
-            let mut body = ByteReader::new(reader.bytes(size - 8)?);
+            };
+            let mut body = ByteReader::new(body);
             let from_item_id = read_item_id(&mut body, version == 0)?;
             let count = u16::from_be_bytes(body.array()?);
             let to_item_ids = (0..count).map(|_| read_item_id(&mut body, version == 0)).collect::<Result<Vec<_>>>()?;
@@ -90,9 +91,11 @@ impl fmt::Display for ItemReferenceBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_reference_widths()
@@ -109,5 +112,40 @@ mod tests
 
         assert!(ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, 30], b"thmb", &[0, 2, 0, 1, 0, 1]].concat(), &mut Vec::new()).is_err());
         assert!(ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, 12], b"thmb", &[0, 2, 0, 1]].concat(), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_truncated_references_are_errors()
+    {
+        let payload = [&[0, 0, 0, 0][..], &[0, 0, 0, 14], b"thmb", &[0, 2, 0, 1, 0, 1]].concat();
+        for len in 0..payload.len()
+        {
+            // A prefix of the header or of the reference box header, or a box size that no longer fits
+            assert_eq!(ItemReferenceBox::parse(&payload[..len], &mut Vec::new()).is_err(), len != 4, "{} bytes", len);
+        }
+        for body in [&[0][..], &[0, 2], &[0, 2, 0]]
+        {
+            let size = 8 + body.len() as u8;
+            assert!(ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, size], b"thmb", body].concat(), &mut Vec::new()).is_err());
+        }
+        let error = ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, 7], b"thmb"].concat(), &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "'thmb' reference box size 7 does not fit the 8 bytes left in iref");
+    }
+
+    #[test]
+    fn test_bytes_after_reference_are_problems()
+    {
+        let mut problems = Vec::new();
+        let iref = ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, 15], b"auxl", &[0, 2, 0, 1, 0, 1, 9]].concat(), &mut problems).unwrap();
+        assert_eq!(iref.references[0].to_item_ids, [1]);
+        assert_eq!(problems, ["1 bytes follow the 'auxl' reference of item 2"]);
+    }
+
+    #[test]
+    fn test_display_summarizes_long_reference_lists()
+    {
+        let ids: Vec<u8> = (1..=18).flat_map(|id| [0, id]).collect();
+        let iref = ItemReferenceBox::parse(&[&[0, 0, 0, 0][..], &[0, 0, 0, 48], b"dimg", &[0, 20, 0, 18], &ids].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&iref), "Version: 0\n'dimg': item 20 -> 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 ... 2 more\n");
     }
 }

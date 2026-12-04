@@ -202,6 +202,7 @@ fn data_end(moof: &IsobmffBox, tfhd: &TrackFragmentHeaderBox, trun: &TrackRunBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use std::io::Cursor;
@@ -308,5 +309,65 @@ mod tests
         let mfro = |size: u32| isobmff_box(b"mfro", &full_box_payload(0, 0, &fields(&[size])));
         assert!(messages(&[isobmff_box(b"mfra", &mfro(24))]).is_empty());
         assert_eq!(messages(&[isobmff_box(b"mfra", &mfro(64))]), ["mfra/mfro: mfro declares an mfra size of 64 bytes, but the mfra box has 24"]);
+    }
+
+    /// Builds a `moof` with sequence number 1 and one `traf` holding `traf_children`
+    fn moof_with(traf_children: &[Vec<u8>]) -> Vec<u8>
+    {
+        let mfhd = isobmff_box(b"mfhd", &full_box_payload(0, 0, &fields(&[1])));
+        isobmff_box(b"moof", &[mfhd, isobmff_box(b"traf", &traf_children.concat())].concat())
+    }
+
+    #[test]
+    fn test_undecoded_mfhd_has_no_sequence_number()
+    {
+        let mfhd = isobmff_box(b"mfhd", &full_box_payload(0, 0, &[0, 0]));
+        let moof = isobmff_box(b"moof", &mfhd);
+        assert_eq!(messages(&[moof.clone(), moof]), [
+            "moof/mfhd: 6-byte payload: Need 4 bytes at offset 4, only 2 remain", "moof/mfhd: 6-byte payload: Need 4 bytes at offset 4, only 2 remain"
+        ]);
+    }
+
+    #[test]
+    fn test_mfra_without_trailing_mfro_is_not_checked()
+    {
+        let tfra = isobmff_box(b"tfra", &full_box_payload(0, 0, &fields(&[1, 0, 0])));
+        assert!(messages(&[isobmff_box(b"mfra", &tfra)]).is_empty());
+        assert!(messages(&[isobmff_box(b"mfra", &[])]).is_empty());
+    }
+
+    #[test]
+    fn test_traf_without_tfhd_is_skipped()
+    {
+        let trun = isobmff_box(b"trun", &full_box_payload(0, 0x1, &fields(&[2, 0x1000])));
+        assert!(messages(&[moov(0, 0), moof_with(&[trun])]).is_empty());
+    }
+
+    #[test]
+    fn test_empty_run_needs_no_defaults()
+    {
+        let tfhd = isobmff_box(b"tfhd", &full_box_payload(0, 0x02_0000, &fields(&[1])));
+        let trun = isobmff_box(b"trun", &full_box_payload(0, 0, &fields(&[0])));
+        assert!(messages(&[moov(0, 0), moof_with(&[tfhd, trun])]).is_empty());
+    }
+
+    #[test]
+    fn test_sample_data_extent_follows_the_base_offset()
+    {
+        // Explicit base data offset 0x1000 plus 2 samples of 10 bytes lies beyond the file
+        let explicit = isobmff_box(b"tfhd", &full_box_payload(0, 0x1, &[&fields(&[1])[..], &0x1000u64.to_be_bytes()].concat()));
+        let trun = isobmff_box(b"trun", &full_box_payload(0, 0x1, &fields(&[2, 0])));
+        let findings = messages(&[moov(1024, 10), moof_with(&[explicit, trun.clone()])]);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].starts_with("moof/traf/trun: sample data ends at 0x00001014, beyond the end of the"), "{:?}", findings);
+
+        // A base that continues after the previous fragment's data is not resolved
+        let implicit = isobmff_box(b"tfhd", &full_box_payload(0, 0, &fields(&[1])));
+        assert!(messages(&[moov(1024, 10), moof_with(&[implicit, trun])]).is_empty());
+
+        // A data offset before the start of the file cannot be resolved either
+        let zero_base = isobmff_box(b"tfhd", &full_box_payload(0, 0x1, &[&fields(&[1])[..], &0u64.to_be_bytes()].concat()));
+        let before_start = isobmff_box(b"trun", &full_box_payload(0, 0x1, &fields(&[2, (-8i32) as u32])));
+        assert!(messages(&[moov(1024, 10), moof_with(&[zero_base, before_start])]).is_empty());
     }
 }

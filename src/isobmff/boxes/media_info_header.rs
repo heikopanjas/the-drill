@@ -114,10 +114,11 @@ impl fmt::Display for NullMediaHeaderBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
-    use crate::diagnostic::Unsupported;
+    use crate::{diagnostic::Unsupported, test_fixtures::display_with_failures};
 
     #[test]
     fn test_vmhd_layout_and_flags()
@@ -155,5 +156,15 @@ mod tests
         assert!(VideoMediaHeaderBox::parse(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
         assert!(SoundMediaHeaderBox::parse(&[1, 0, 0, 0, 0, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
         assert!(NullMediaHeaderBox::parse(&[1, 0, 0, 0], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_display()
+    {
+        let vmhd = VideoMediaHeaderBox::parse(&[0, 0, 0, 1, 0, 0x40, 0, 1, 0, 2, 0, 3], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&vmhd), "Version: 0\nGraphics Mode: 64\nOpColor: R=1, G=2, B=3\n");
+        let smhd = SoundMediaHeaderBox::parse(&[0, 0, 0, 0, 0x00, 0x80, 0, 0], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&smhd), "Version: 0\nBalance: 0.50 (0=center, -1=full left, 1=full right)\n");
+        assert_eq!(display_with_failures(&NullMediaHeaderBox { version: 0 }), "Version: 0\n");
     }
 }

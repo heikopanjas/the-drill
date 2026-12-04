@@ -89,9 +89,17 @@ impl fmt::Display for ContentLightLevelBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Builds an mdcv payload with primaries (1, 2), (3, 4), (5, 6), white point (7, 8) and the given luminances
+    fn mdcv_payload(max_luminance: u32, min_luminance: u32) -> Vec<u8>
+    {
+        (1u16..=8).flat_map(u16::to_be_bytes).chain(max_luminance.to_be_bytes()).chain(min_luminance.to_be_bytes()).collect()
+    }
 
     #[test]
     fn test_mdcv_and_clli()
@@ -111,5 +119,71 @@ mod tests
         let clli = ContentLightLevelBox::parse(&[0x03, 0xE8, 0x01, 0x90], &mut problems).unwrap();
         assert_eq!((clli.max_content_light_level, clli.max_picture_average_light_level), (1000, 400));
         assert!(ContentLightLevelBox::parse(&[0, 1, 0], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_mdcv_truncated_payload_fails()
+    {
+        let payload = mdcv_payload(2, 1);
+        for len in 0..payload.len()
+        {
+            let error = MasteringDisplayBox::parse(&payload[..len], &mut Vec::new()).unwrap_err();
+            let field_len = if len < 16
+            {
+                2
+            }
+            else
+            {
+                4
+            };
+            let start = if len < 16
+            {
+                len / 2 * 2
+            }
+            else
+            {
+                16 + (len - 16) / 4 * 4
+            };
+            assert_eq!(error.to_string(), format!("Need {} bytes at offset {}, only {} remain", field_len, start, len - start));
+        }
+    }
+
+    #[test]
+    fn test_mdcv_reports_minimum_not_below_maximum()
+    {
+        let mut problems = Vec::new();
+        let mdcv = MasteringDisplayBox::parse(&mdcv_payload(5, 5), &mut problems).unwrap();
+        assert_eq!((mdcv.primaries, mdcv.white_point), ([(1, 2), (3, 4), (5, 6)], (7, 8)));
+        assert_eq!(problems, ["minimum luminance 5 is not below the maximum 5"]);
+    }
+
+    #[test]
+    fn test_mdcv_display_lists_every_field()
+    {
+        let mdcv = MasteringDisplayBox::parse(&mdcv_payload(20000, 1), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&mdcv),
+            "Display Primaries: (0.00002, 0.00004), (0.00006, 0.00008), (0.00010, 0.00012)\nWhite Point: (0.00014, 0.00016)\nLuminance: min 0.0001 cd/m², max 2.0000 \
+             cd/m²\n"
+        );
+    }
+
+    #[test]
+    fn test_clli_truncated_payload_fails()
+    {
+        for len in 0..4
+        {
+            let error = ContentLightLevelBox::parse(&[0, 1, 0, 2][..len], &mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), format!("Need 2 bytes at offset {}, only {} remain", len / 2 * 2, len % 2));
+        }
+    }
+
+    #[test]
+    fn test_clli_display_lists_both_levels()
+    {
+        let mut problems = Vec::new();
+        let clli = ContentLightLevelBox::parse(&[0x03, 0xE8, 0x01, 0x90, 0], &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry"]);
+        assert_eq!(display_with_failures(&clli), "Max Content Light Level: 1000 cd/m²\nMax Picture Average Light Level: 400 cd/m²\n");
     }
 }

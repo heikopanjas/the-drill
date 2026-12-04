@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     Result,
-    isobmff::table::{check_no_trailing_bytes, read_table_header, write_entries}
+    isobmff::table::{check_no_trailing_bytes, read_table, write_entries}
 };
 
 /// Sync Sample Box (stss): numbers of the random access samples, starting at 1
@@ -25,8 +25,8 @@ impl SyncSampleBox
     /// Returns an error if the declared entries do not fit in the payload, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
-        let (header, count, mut reader) = read_table_header(data, "stss", &[0], |_| 4)?;
-        let sample_numbers = (0..count).map(|_| reader.u32()).collect::<Result<Vec<_>>>()?;
+        let (header, records, reader) = read_table(data, "stss", &[0], |_| 4)?;
+        let sample_numbers: Vec<u32> = records.map(|mut record| record.u32()).collect();
         check_no_trailing_bytes(&reader, problems);
 
         if sample_numbers.contains(&0) == true
@@ -53,9 +53,11 @@ impl fmt::Display for SyncSampleBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_sync_samples_and_ordering()
@@ -68,5 +70,12 @@ mod tests
         SyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0], &mut problems).unwrap();
         assert_eq!(problems.len(), 2);
         assert!(SyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 1], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_display_lists_sample_numbers()
+    {
+        let stss = SyncSampleBox::parse(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 30], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&stss), "Version: 0\nEntry Count: 2 sync samples\n  [1] sample 1\n  [2] sample 30\n");
     }
 }

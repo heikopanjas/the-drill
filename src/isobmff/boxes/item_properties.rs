@@ -6,7 +6,7 @@ use crate::{
     isobmff::{
         boxes::item_info::read_item_id,
         fields::{FullBoxHeader, read_null_terminated},
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     },
     printable::Printable
 };
@@ -52,8 +52,7 @@ impl ItemPropertyAssociationBox
         let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "ipma", &[0, 1])?;
         let count = reader.u32()?;
         // Every entry has at least its item ID and association count
-        check_records_fit(
-            &reader,
+        reader.check_records_fit(
             u64::from(count) *
                 if version == 0
                 {
@@ -290,7 +289,7 @@ impl AuxiliaryTypeBox
     {
         let mut reader = ByteReader::new(data);
         FullBoxHeader::read(&mut reader, "auxC", &[0])?;
-        let (aux_type, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "auxiliary type", problems);
+        let (aux_type, rest) = read_null_terminated(reader.rest(), "auxiliary type", problems);
         Ok(AuxiliaryTypeBox { aux_type, subtype_len: rest.len() })
     }
 }
@@ -309,9 +308,11 @@ impl fmt::Display for AuxiliaryTypeBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_ipma_widths()
@@ -347,5 +348,65 @@ mod tests
         assert_eq!(problems, ["reserved bits are not zero"]);
         assert!(PixelInformationBox::parse(&[0, 0, 0, 0, 3, 8], &mut Vec::new()).is_err());
         assert!(ImageTransformBox::parse_mirror(&[], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_ipma_truncated_entries_are_errors()
+    {
+        let payload = [&[1, 0, 0, 1, 0, 0, 0, 2][..], &[0, 0, 0, 7, 2, 0x80, 0xC8, 0, 3], &[0, 0, 0, 8, 1, 0, 1]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(ItemPropertyAssociationBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+        let ipma = ItemPropertyAssociationBox::parse(&payload, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&ipma), "Version: 1\nEntry Count: 2 items\n  [1] item 7: properties 200*, 3\n  [2] item 8: properties 1\n(* essential)\n");
+    }
+
+    #[test]
+    fn test_property_truncations_are_errors()
+    {
+        let ispe = [0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 48];
+        for len in 0..ispe.len()
+        {
+            assert!(ImageSpatialExtentsBox::parse(&ispe[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+        let pixi = [0, 0, 0, 0, 1, 8];
+        for len in 0..pixi.len()
+        {
+            assert!(PixelInformationBox::parse(&pixi[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+        for len in 0..4
+        {
+            assert!(AuxiliaryTypeBox::parse(&[0; 4][..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+        assert!(ImageTransformBox::parse_rotation(&[], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_property_display()
+    {
+        let pixi = PixelInformationBox::parse(&[0, 0, 0, 0, 3, 8, 8, 8], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&pixi), "Channels: 3, bits per channel: 8, 8, 8\n");
+        let ispe = ImageSpatialExtentsBox::parse(&[0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 48], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&ispe), "Image Size: 64 x 48 pixels\n");
+    }
+
+    #[test]
+    fn test_image_transform_display()
+    {
+        assert_eq!(display_with_failures(&ImageTransformBox::Rotation(90)), "Rotation: 90 degrees counter-clockwise\n");
+        assert_eq!(display_with_failures(&ImageTransformBox::Mirror(0)), "Mirror Axis: 0 (vertical)\n");
+        assert_eq!(display_with_failures(&ImageTransformBox::Mirror(1)), "Mirror Axis: 1 (horizontal)\n");
+    }
+
+    #[test]
+    fn test_auxc_display_with_and_without_subtype()
+    {
+        let mut problems = Vec::new();
+        let alpha = AuxiliaryTypeBox::parse(&[&[0, 0, 0, 0][..], b"urn:alpha\0"].concat(), &mut problems).unwrap();
+        assert_eq!(display_with_failures(&alpha), "Auxiliary Type: \"urn:alpha\"\n");
+        let depth = AuxiliaryTypeBox::parse(&[&[0, 0, 0, 0][..], b"urn:depth\0\x01\x02"].concat(), &mut problems).unwrap();
+        assert_eq!(display_with_failures(&depth), "Auxiliary Type: \"urn:depth\"\nSubtype: 2 bytes\n");
+        assert!(problems.is_empty(), "{:?}", problems);
     }
 }

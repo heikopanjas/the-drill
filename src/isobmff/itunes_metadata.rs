@@ -150,7 +150,7 @@ impl ItunesValue
         let type_set = reader.u8()?;
         let code = reader.u24()?;
         let locale = reader.u32()?;
-        let payload = reader.bytes(reader.remaining())?;
+        let payload = reader.rest();
 
         let data_type = if type_set == 0
         {
@@ -270,9 +270,11 @@ impl fmt::Display for ItunesValue
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds a `data` payload with a well-known type code, locale and value
     fn data(code: u32, locale: u32, value: &[u8]) -> Vec<u8>
@@ -348,5 +350,106 @@ mod tests
         let (_, problems) = parse(b"\xA9nam", &data(1, 0, b"\xFF"));
         assert_eq!(problems, ["value is not valid UTF-8"]);
         assert!(ItunesValue::parse(None, &[0, 0, 0, 1, 0, 0, 0], &mut Vec::new()).is_err());
+    }
+
+    /// Parses a value of an item of `item_type` and returns its display text
+    fn display(item_type: &[u8; 4], payload: &[u8]) -> String
+    {
+        display_with_failures(&parse(item_type, payload).0.unwrap())
+    }
+
+    #[test]
+    fn test_well_known_type_codes_and_names()
+    {
+        let known: Vec<(u32, String)> = (0..=255)
+            .map(|code| (code, ItunesDataType::from_code(code)))
+            .filter(|(_, data_type)| matches!(data_type, ItunesDataType::Other(_)) == false)
+            .map(|(code, data_type)| (code, display_with_failures(&data_type)))
+            .collect();
+        let expected = [
+            (0, "Implicit"),
+            (1, "UTF-8"),
+            (2, "UTF-16 BE"),
+            (4, "UTF-8 (sort)"),
+            (5, "UTF-16 BE (sort)"),
+            (13, "JPEG Image"),
+            (14, "PNG Image"),
+            (21, "Signed Integer"),
+            (22, "Unsigned Integer"),
+            (23, "32-bit Float"),
+            (24, "64-bit Float"),
+            (27, "BMP Image"),
+            (65, "8-bit Signed Integer"),
+            (66, "16-bit Signed Integer"),
+            (67, "32-bit Signed Integer"),
+            (74, "64-bit Signed Integer"),
+            (75, "8-bit Unsigned Integer"),
+            (76, "16-bit Unsigned Integer"),
+            (77, "32-bit Unsigned Integer"),
+            (78, "64-bit Unsigned Integer")
+        ];
+        assert_eq!(known, expected.map(|(code, name)| (code, name.to_string())));
+        assert_eq!(display_with_failures(&ItunesDataType::from_code(0xFF_FFFF)), "Type 16777215 (not decoded)");
+    }
+
+    #[test]
+    fn test_truncated_header_fails()
+    {
+        let header = data(1, 0, b"");
+        for len in 0..header.len()
+        {
+            let error = ItunesValue::parse(None, &header[..len], &mut Vec::new()).unwrap_err().to_string();
+            assert!(error.starts_with("Need "), "length {}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_other_type_set_is_not_decoded()
+    {
+        let value = parse(b"\xA9nam", &[2, 0, 0, 1, 0, 0, 0, 0, b'x']).0.unwrap();
+        assert_eq!((value.type_set, value.data_type, value.content.clone()), (2, ItunesDataType::Other(1), ItunesContent::Binary { data_size: 1 }));
+        assert_eq!(display_with_failures(&value), "Data Type: Type 1 (not decoded) (type set 2)\nValue: Binary data, 1 bytes\n");
+    }
+
+    #[test]
+    fn test_image_formats()
+    {
+        assert_eq!(parse(b"covr", &data(14, 0, &[0x89, b'P'])).0.unwrap().content, ItunesContent::Image { format: "PNG", data_size: 2 });
+        assert_eq!(parse(b"covr", &data(27, 0, b"BM")).0.unwrap().content, ItunesContent::Image { format: "BMP", data_size: 2 });
+    }
+
+    #[test]
+    fn test_fixed_width_and_float_values()
+    {
+        assert_eq!(parse(b"rtng", &data(65, 0, &[0xFF])).0.unwrap().content, ItunesContent::Integer(-1));
+        assert_eq!(parse(b"rtng", &data(74, 0, &(-5i64).to_be_bytes())).0.unwrap().content, ItunesContent::Integer(-5));
+        assert_eq!(parse(b"rtng", &data(78, 0, &u64::MAX.to_be_bytes())).0.unwrap().content, ItunesContent::UnsignedInteger(u64::MAX));
+        let error = parse(b"rtng", &data(66, 0, &[1])).0.unwrap_err();
+        assert_eq!(error.to_string(), "integer value has 1 bytes; expected [2]");
+        assert_eq!(parse(b"rate", &data(24, 0, &(-0.25f64).to_be_bytes())).0.unwrap().content, ItunesContent::Float(-0.25));
+        let error = parse(b"rate", &data(23, 0, &[0; 8])).0.unwrap_err();
+        assert_eq!(error.to_string(), "value has 8 bytes, expected 4");
+        let error = parse(b"rate", &data(24, 0, &[0; 4])).0.unwrap_err();
+        assert_eq!(error.to_string(), "value has 4 bytes, expected 8");
+    }
+
+    #[test]
+    fn test_invalid_utf16_surrogate_is_reported()
+    {
+        let (value, problems) = parse(b"\xA9nam", &data(5, 0, &[0xDC, 0x00]));
+        assert_eq!(value.unwrap().content, ItunesContent::Text("\u{FFFD}".to_string()));
+        assert_eq!(problems, ["UTF-16 value contains invalid surrogates"]);
+    }
+
+    #[test]
+    fn test_display_by_content_kind()
+    {
+        assert_eq!(display(b"\xA9nam", &data(1, 0x409, b"Title")), "Data Type: UTF-8\nLocale: 0x00000409\nValue: \"Title\"\n");
+        assert_eq!(display(b"tmpo", &data(21, 0, &[0xFE])), "Data Type: Signed Integer\nValue: -2\n");
+        assert_eq!(display(b"tmpo", &data(22, 0, &[7])), "Data Type: Unsigned Integer\nValue: 7\n");
+        assert_eq!(display(b"rate", &data(23, 0, &1.5f32.to_be_bytes())), "Data Type: 32-bit Float\nValue: 1.5\n");
+        assert_eq!(display(b"covr", &data(13, 0, &[0xFF, 0xD8])), "Data Type: JPEG Image\nValue: JPEG image, 2 bytes\n");
+        assert_eq!(display(b"trkn", &data(0, 0, &[0, 0, 0, 3, 0, 12])), "Data Type: Implicit\nValue: Track 3 of 12\n");
+        assert_eq!(display(b"disk", &data(0, 0, &[0, 0, 0, 1, 0, 0])), "Data Type: Implicit\nValue: Disk 1\n");
     }
 }

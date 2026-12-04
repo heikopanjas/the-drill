@@ -36,6 +36,7 @@ pub fn decode_mac_roman(bytes: &[u8]) -> String
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;

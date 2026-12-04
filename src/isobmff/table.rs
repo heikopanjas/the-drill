@@ -2,43 +2,27 @@
 
 use std::fmt;
 
-use anyhow::anyhow;
-
-use crate::{Result, byte_reader::ByteReader, isobmff::fields::FullBoxHeader};
+use crate::{Result, byte_reader::ByteReader, isobmff::fields::FullBoxHeader, record::Records};
 
 /// Number of table entries shown before the remainder is summarized
 pub const SHOWN_ENTRIES: usize = 10;
 
-/// Reads the FullBox header and 32-bit entry count of a table box
+/// Reads the FullBox header, the 32-bit entry count and the fixed-size records of a table box
 ///
 /// `record_len` gives the size of one record for a version. The records are checked to fit in the payload before
-/// anything is allocated, so a corrupt count cannot cause a large allocation. Returns the header, the entry count and a
-/// reader positioned at the first record.
+/// anything is allocated, so a corrupt count cannot cause a large allocation. Returns the header, the records and a
+/// reader positioned after the last record.
 ///
 /// # Errors
 ///
 /// Returns an error if the header or count is truncated, the version is not in `versions`, or the records do not fit
-pub fn read_table_header<'a>(data: &'a [u8], box_type: &str, versions: &[u8], record_len: fn(u8) -> usize) -> Result<(FullBoxHeader, u32, ByteReader<'a>)>
+pub fn read_table<'a>(data: &'a [u8], box_type: &str, versions: &[u8], record_len: fn(u8) -> usize) -> Result<(FullBoxHeader, Records<'a>, ByteReader<'a>)>
 {
     let mut reader = ByteReader::new(data);
     let header = FullBoxHeader::read(&mut reader, box_type, versions)?;
     let count = reader.u32()?;
-    check_records_fit(&reader, u64::from(count) * record_len(header.version) as u64, count)?;
-    Ok((header, count, reader))
-}
-
-/// Checks that `needed` bytes for `count` entries remain in `reader`
-///
-/// # Errors
-///
-/// Returns an error if fewer than `needed` bytes remain
-pub fn check_records_fit(reader: &ByteReader, needed: u64, count: u32) -> Result<()>
-{
-    if needed > reader.remaining() as u64
-    {
-        return Err(anyhow!("{} entries need {} bytes, but only {} remain", count, needed, reader.remaining()));
-    }
-    Ok(())
+    let records = reader.records(count, record_len(header.version))?;
+    Ok((header, records, reader))
 }
 
 /// Records a problem if bytes remain after the last record
@@ -65,20 +49,42 @@ pub fn write_entries<T>(f: &mut fmt::Formatter<'_>, entries: &[T], format_entry:
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
-    fn test_read_table_header_checks_records_before_allocation()
+    fn test_read_table_checks_records_before_allocation()
     {
         let mut payload = vec![0, 0, 0, 0, 0, 0, 0, 2];
-        payload.extend([0; 16]);
-        let (header, count, reader) = read_table_header(&payload, "stts", &[0], |_| 8).unwrap();
-        assert_eq!((header.version, count, reader.remaining()), (0, 2, 16));
+        payload.extend([0; 18]);
+        let (header, records, reader) = read_table(&payload, "stts", &[0], |_| 8).unwrap();
+        assert_eq!((header.version, records.len(), reader.remaining()), (0, 2, 2));
 
-        assert!(read_table_header(&payload[..23], "stts", &[0], |_| 8).is_err());
-        assert!(read_table_header(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], "stco", &[0], |_| 8).is_err());
+        assert!(read_table(&payload[..23], "stts", &[0], |_| 8).is_err());
+        assert!(read_table(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], "stco", &[0], |_| 8).is_err());
+    }
+
+    /// Table of sample numbers displayed through [`write_entries`]
+    struct Numbers(Vec<u32>);
+
+    impl fmt::Display for Numbers
+    {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+        {
+            write_entries(f, &self.0, |number| format!("sample {}", number))
+        }
+    }
+
+    #[test]
+    fn test_write_entries_summarizes_entries_beyond_the_shown_ones()
+    {
+        assert_eq!(display_with_failures(&Numbers(vec![7, 9])), "  [1] sample 7\n  [2] sample 9\n");
+
+        let shown: String = (1..=SHOWN_ENTRIES).map(|number| format!("  [{}] sample {}\n", number, number)).collect();
+        assert_eq!(display_with_failures(&Numbers((1..=SHOWN_ENTRIES as u32 + 3).collect())), shown + "  ... 3 more\n");
     }
 
     #[test]

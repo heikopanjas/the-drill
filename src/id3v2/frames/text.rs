@@ -73,3 +73,36 @@ impl fmt::Display for TextFrame
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    #[test]
+    fn test_parse_multiple_strings_lists_each_value()
+    {
+        let frame = TextFrame::parse(b"\x00Rock\0Pop").unwrap();
+        assert_eq!(frame.primary_text(), "Rock");
+        assert_eq!(display_with_failures(&frame), "Encoding: ISO-8859-1\nValues (2 strings):\n  [1] \"Rock\"\n  [2] \"Pop\"\n");
+    }
+
+    #[test]
+    fn test_display_single_value_and_empty_text()
+    {
+        assert_eq!(display_with_failures(&TextFrame::parse(b"\x03Title").unwrap()), "Encoding: UTF-8\nValue: \"Title\"\n");
+        assert_eq!(display_with_failures(&TextFrame::parse(b"\x00\0").unwrap()), "Encoding: ISO-8859-1\n");
+    }
+
+    #[test]
+    fn test_parse_invalid_data_errors()
+    {
+        let error = |data: &[u8]| TextFrame::parse(data).unwrap_err().to_string();
+        assert_eq!(error(b""), "Text frame data is empty");
+        assert_eq!(error(b"\x04x"), "Unknown text encoding: 4");
+        assert_eq!(error(b"\x00"), "Text frame data too short");
+        assert_eq!(error(b"\x02\x00"), "UTF-16 data length must be even");
+    }
+}

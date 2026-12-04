@@ -6,7 +6,7 @@ use crate::{
     isobmff::{
         fields::FullBoxHeader,
         fourcc::FourCc,
-        table::{check_no_trailing_bytes, check_records_fit, write_entries}
+        table::{check_no_trailing_bytes, write_entries}
     }
 };
 
@@ -80,6 +80,12 @@ impl SampleEncryptionBox
     /// Returns an error if the header is truncated, or an unsupported-version error
     pub fn parse(data: &[u8], problems: &mut Vec<String>) -> Result<Self>
     {
+        Self::read_header(data, problems).map(|(senc, _)| senc)
+    }
+
+    /// Reads the senc header and returns it with a reader positioned at the first record
+    fn read_header<'a>(data: &'a [u8], problems: &mut Vec<String>) -> Result<(Self, ByteReader<'a>)>
+    {
         let mut reader = ByteReader::new(data);
         let FullBoxHeader { version, flags } = FullBoxHeader::read(&mut reader, "senc", &[0])?;
         let sample_count = reader.u32()?;
@@ -87,7 +93,8 @@ impl SampleEncryptionBox
         {
             problems.push(format!("undefined senc flags 0x{:06X} are set", flags & !USE_SUBSAMPLE_ENCRYPTION));
         }
-        Ok(SampleEncryptionBox { version, flags, sample_count, iv_size: None, samples: Vec::new(), records_len: reader.remaining() })
+        let senc = SampleEncryptionBox { version, flags, sample_count, iv_size: None, samples: Vec::new(), records_len: reader.remaining() };
+        Ok((senc, reader))
     }
 
     /// Parse the whole senc box, decoding the records with per-sample IVs of `iv_size` bytes
@@ -99,9 +106,7 @@ impl SampleEncryptionBox
     /// Returns an error if the records do not fit in the payload, or an unsupported-version error
     pub fn parse_with_iv_size(data: &[u8], iv_size: u8, problems: &mut Vec<String>) -> Result<Self>
     {
-        let mut senc = Self::parse(data, problems)?;
-        let mut reader = ByteReader::new(data);
-        reader.skip(8)?;
+        let (mut senc, mut reader) = Self::read_header(data, problems)?;
         let with_subsamples = senc.uses_subsamples();
         let min_record = u64::from(iv_size) +
             if with_subsamples == true
@@ -112,7 +117,7 @@ impl SampleEncryptionBox
             {
                 0
             };
-        check_records_fit(&reader, u64::from(senc.sample_count) * min_record, senc.sample_count)?;
+        reader.check_records_fit(u64::from(senc.sample_count) * min_record, senc.sample_count)?;
 
         // Records without IV and subsamples take no bytes; they are not materialized, so a count alone allocates nothing
         let record_count = if min_record == 0
@@ -129,10 +134,7 @@ impl SampleEncryptionBox
                 let subsamples = if with_subsamples == true
                 {
                     let count = u16::from_be_bytes(reader.array()?);
-                    check_records_fit(&reader, u64::from(count) * 6, u32::from(count))?;
-                    (0..count)
-                        .map(|_| Ok(Subsample { clear_bytes: u16::from_be_bytes(reader.array()?), protected_bytes: reader.u32()? }))
-                        .collect::<Result<Vec<_>>>()?
+                    reader.records(u32::from(count), 6)?.map(|mut record| Subsample { clear_bytes: record.u16(), protected_bytes: record.u32() }).collect()
                 }
                 else
                 {
@@ -244,8 +246,7 @@ impl SampleAuxInfoSizesBox
         let sample_count = reader.u32()?;
         let sizes = if default_size == 0
         {
-            check_records_fit(&reader, u64::from(sample_count), sample_count)?;
-            reader.bytes(sample_count as usize)?.to_vec()
+            reader.table(u64::from(sample_count), sample_count)?.to_vec()
         }
         else
         {
@@ -320,19 +321,7 @@ impl SampleAuxInfoOffsetsBox
         {
             4
         };
-        check_records_fit(&reader, u64::from(count) * width, count)?;
-        let offsets = (0..count)
-            .map(|_| {
-                if version == 1
-                {
-                    reader.u64()
-                }
-                else
-                {
-                    reader.u32().map(u64::from)
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let offsets = reader.records(count, width)?.map(|mut record| record.versioned_u64(version)).collect();
         check_no_trailing_bytes(&reader, problems);
         Ok(SampleAuxInfoOffsetsBox { version, aux_info, offsets })
     }
@@ -350,9 +339,11 @@ impl fmt::Display for SampleAuxInfoOffsetsBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     /// Builds a senc payload with subsample flag `flags` and `records` for `count` samples
     fn senc(flags: u8, count: u32, records: &[u8]) -> Vec<u8>
@@ -400,5 +391,132 @@ mod tests
         assert_eq!(v1.offsets, [1 << 32]);
         assert!(problems.is_empty());
         assert!(SampleAuxInfoOffsetsBox::parse(&[1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1], &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_record_len_counts_subsamples_only_when_listed()
+    {
+        let sample = EncryptedSample { iv: vec![0; 8], subsamples: vec![Subsample { clear_bytes: 1, protected_bytes: 2 }] };
+        assert_eq!((sample.record_len(true), sample.record_len(false), sample.subsample_bytes()), (16, 8, 3));
+    }
+
+    #[test]
+    fn test_senc_truncated_header_is_error()
+    {
+        let payload = senc(2, 1, &[]);
+        for len in 0..payload.len()
+        {
+            assert!(SampleEncryptionBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+            assert!(SampleEncryptionBox::parse_with_iv_size(&payload[..len], 0, &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_senc_records_overrunning_the_payload_are_errors()
+    {
+        // The second record's IV, subsample count or subsamples run past the payload
+        let first = [&[1; 8][..], &[0, 1], &[0, 1, 0, 0, 0, 2]].concat();
+        let cases = [
+            (&[2; 7][..], "Need 8 bytes at offset 24, only 7 remain"),
+            (&[2; 9], "Need 2 bytes at offset 32, only 1 remain"),
+            (&[2; 10], "514 entries need 3084 bytes, but only 0 remain")
+        ];
+        for (rest, message) in cases
+        {
+            let error = SampleEncryptionBox::parse_with_iv_size(&senc(2, 2, &[&first[..], rest].concat()), 8, &mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), message);
+        }
+        let error = SampleEncryptionBox::parse_with_iv_size(&senc(2, 1, &[&[1; 8][..], &[0, 2], &[0; 6]].concat()), 8, &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "2 entries need 12 bytes, but only 6 remain");
+    }
+
+    #[test]
+    fn test_senc_display_without_tenc()
+    {
+        let header = SampleEncryptionBox::parse(&senc(2, 3, &[0; 5]), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&header),
+            "Version: 0\nSubsample Encryption: true\nSample Count: 3\nRecords: 5 bytes (not decoded: the IV size comes from a 'tenc' box that was not found for this \
+             track)\n"
+        );
+    }
+
+    #[test]
+    fn test_senc_display_with_ivs_and_subsamples()
+    {
+        let records = [&[0xAB; 8][..], &[0, 2], &[0, 5, 0, 0, 0, 100], &[0, 3, 0, 0, 0, 0]].concat();
+        let full = SampleEncryptionBox::parse_with_iv_size(&senc(2, 1, &records), 8, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&full),
+            "Version: 0\nSubsample Encryption: true\nSample Count: 1\nPer-Sample IV Size: 8 bytes\n\x20 [1] IV ABABABABABABABAB, subsamples (clear+protected): \
+             5+100, 3+0\n"
+        );
+    }
+
+    #[test]
+    fn test_senc_display_without_ivs()
+    {
+        let subsamples_only = SampleEncryptionBox::parse_with_iv_size(&senc(2, 1, &[0, 1, 0, 4, 0, 0, 0, 12]), 0, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&subsamples_only),
+            "Version: 0\nSubsample Encryption: true\nSample Count: 1\nPer-Sample IV Size: 0 bytes\n  [1] no IV, subsamples (clear+protected): 4+12\n"
+        );
+        let no_records = SampleEncryptionBox::parse_with_iv_size(&senc(0, 2, &[]), 0, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&no_records),
+            "Version: 0\nSubsample Encryption: false\nSample Count: 2\nPer-Sample IV Size: 0 bytes\nRecords: none (no per-sample IVs and no subsamples)\n"
+        );
+        let no_samples = SampleEncryptionBox::parse_with_iv_size(&senc(0, 0, &[]), 0, &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&no_samples), "Version: 0\nSubsample Encryption: false\nSample Count: 0\nPer-Sample IV Size: 0 bytes\n");
+    }
+
+    #[test]
+    fn test_senc_display_ivs_only()
+    {
+        let mut problems = Vec::new();
+        let ivs_only = SampleEncryptionBox::parse_with_iv_size(&senc(0, 1, &[1, 2, 3, 4, 5, 6, 7, 8, 9]), 8, &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry"]);
+        assert_eq!(
+            display_with_failures(&ivs_only),
+            "Version: 0\nSubsample Encryption: false\nSample Count: 1\nPer-Sample IV Size: 8 bytes\n  [1] IV 0102030405060708\n"
+        );
+    }
+
+    #[test]
+    fn test_saiz_truncated_fields_are_errors()
+    {
+        let payload = [&[0, 0, 0, 1][..], b"cenc", &[0, 0, 0, 0], &[0, 0, 0, 0, 2, 22, 10]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(SampleAuxInfoSizesBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_saiz_display()
+    {
+        let typed = SampleAuxInfoSizesBox::parse(&[&[0, 0, 0, 1][..], b"cenc", &[0, 0, 0, 7], &[0, 0, 0, 0, 2, 22, 10]].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&typed), "Version: 0\nAux Info Type: 'cenc', parameter 7\nSample Count: 2\n  [1] 22 bytes\n  [2] 10 bytes\n");
+        let shared = SampleAuxInfoSizesBox::parse(&[0, 0, 0, 0, 16, 0, 0, 0, 3], &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&shared), "Version: 0\nSample Count: 3\nDefault Sample Info Size: 16 bytes\n");
+    }
+
+    #[test]
+    fn test_saio_truncated_fields_are_errors()
+    {
+        let payload = [&[1, 0, 0, 1][..], b"cenc", &[0, 0, 0, 0], &[0, 0, 0, 1], &[0, 0, 0, 0, 0, 0, 0, 0x50]].concat();
+        for len in 0..payload.len()
+        {
+            assert!(SampleAuxInfoOffsetsBox::parse(&payload[..len], &mut Vec::new()).is_err(), "{} bytes", len);
+        }
+    }
+
+    #[test]
+    fn test_saio_display()
+    {
+        let mut problems = Vec::new();
+        let saio = SampleAuxInfoOffsetsBox::parse(&[&[0, 0, 0, 1][..], b"cbcs", &[0, 0, 0, 1], &[0, 0, 0, 1, 0, 0, 0, 0x50, 0]].concat(), &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry"]);
+        assert_eq!(display_with_failures(&saio), "Version: 0\nAux Info Type: 'cbcs', parameter 1\nEntry Count: 1\n  [1] 0x00000050\n");
     }
 }

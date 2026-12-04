@@ -39,7 +39,7 @@ impl EventMessageBox
 
         let emsg = if version == 0
         {
-            let (scheme_id_uri, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "scheme_id_uri", problems);
+            let (scheme_id_uri, rest) = read_null_terminated(reader.rest(), "scheme_id_uri", problems);
             let (value, rest) = read_null_terminated(rest, "value", problems);
             let mut reader = ByteReader::new(rest);
             EventMessageBox {
@@ -59,7 +59,7 @@ impl EventMessageBox
             let presentation = reader.u64()?;
             let event_duration = reader.u32()?;
             let id = reader.u32()?;
-            let (scheme_id_uri, rest) = read_null_terminated(reader.bytes(reader.remaining())?, "scheme_id_uri", problems);
+            let (scheme_id_uri, rest) = read_null_terminated(reader.rest(), "scheme_id_uri", problems);
             let (value, rest) = read_null_terminated(rest, "value", problems);
             EventMessageBox { version, scheme_id_uri, value, timescale, presentation, event_duration, id, message_data_len: rest.len() }
         };
@@ -91,9 +91,11 @@ impl fmt::Display for EventMessageBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_emsg_versions()
@@ -113,5 +115,44 @@ mod tests
         assert!(problems.is_empty());
 
         assert!(EventMessageBox::parse(&[&[0, 0, 0, 0][..], b"a\0b\0", &[0; 15]].concat(), &mut Vec::new()).is_err());
+    }
+
+    /// Returns the timing fields timescale 1000, presentation 500, duration 100 and ID 7, in version 0 order
+    fn timing_v0() -> Vec<u8>
+    {
+        [1000u32, 500, 100, 7].iter().flat_map(|value| value.to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn test_truncated_fixed_fields_error()
+    {
+        let v0 = [&[0, 0, 0, 0][..], b"a\0b\0", &timing_v0()].concat();
+        for len in 0..v0.len()
+        {
+            assert!(EventMessageBox::parse(&v0[..len], &mut Vec::new()).is_err(), "version 0 length {}", len);
+        }
+        let v1 = [&[1, 0, 0, 0][..], &1000u32.to_be_bytes(), &500u64.to_be_bytes(), &100u32.to_be_bytes(), &7u32.to_be_bytes()].concat();
+        for len in 0..v1.len()
+        {
+            assert!(EventMessageBox::parse(&v1[..len], &mut Vec::new()).is_err(), "version 1 length {}", len);
+        }
+    }
+
+    #[test]
+    fn test_display_names_the_presentation_field_by_version()
+    {
+        let v0 = EventMessageBox::parse(&[&[0, 0, 0, 0][..], b"urn:x\0v\0", &timing_v0(), b"data"].concat(), &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&v0),
+            "Version: 0\nScheme ID URI: \"urn:x\"\nValue: \"v\"\nTimescale: 1000 units/second\nPresentation Time Delta: 500 units\nEvent Duration: 100 units\nID: \
+             7\nMessage Data: 4 bytes\n"
+        );
+        let v1 = [&[1, 0, 0, 0][..], &1000u32.to_be_bytes(), &500u64.to_be_bytes(), &100u32.to_be_bytes(), &7u32.to_be_bytes(), b"urn:x\0v\0"].concat();
+        let v1 = EventMessageBox::parse(&v1, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&v1),
+            "Version: 1\nScheme ID URI: \"urn:x\"\nValue: \"v\"\nTimescale: 1000 units/second\nPresentation Time: 500 units\nEvent Duration: 100 units\nID: \
+             7\nMessage Data: 0 bytes\n"
+        );
     }
 }

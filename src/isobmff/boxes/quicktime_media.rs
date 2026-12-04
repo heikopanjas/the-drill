@@ -3,10 +3,7 @@ use std::fmt;
 use crate::{
     Result,
     byte_reader::ByteReader,
-    isobmff::{
-        fields::FullBoxHeader,
-        table::{check_no_trailing_bytes, check_records_fit}
-    },
+    isobmff::{fields::FullBoxHeader, table::check_no_trailing_bytes},
     printable::Printable
 };
 
@@ -167,14 +164,8 @@ impl ChannelLayoutBox
         let layout_tag = reader.u32()?;
         let bitmap = reader.u32()?;
         let count = reader.u32()?;
-        check_records_fit(&reader, u64::from(count) * 20, count)?;
-        let descriptions = (0..count)
-            .map(|_| {
-                let label = reader.u32()?;
-                reader.skip(16)?; // flags and coordinates
-                Ok(label)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        // Each description is the channel label followed by its flags and three coordinates, which are not kept
+        let descriptions = reader.records(count, 20)?.map(|mut record| record.u32()).collect();
         check_no_trailing_bytes(&reader, problems);
         Ok(ChannelLayoutBox { version, layout_tag, bitmap, descriptions })
     }
@@ -255,9 +246,49 @@ impl fmt::Display for EndiannessBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Checks that every proper prefix of `payload` fails to decode with a truncation error
+    fn assert_prefixes_fail<T: fmt::Debug>(payload: &[u8], parse: fn(&[u8], &mut Vec<String>) -> Result<T>)
+    {
+        for len in 0..payload.len()
+        {
+            let error = parse(&payload[..len], &mut Vec::new()).unwrap_err().to_string();
+            assert!(error.starts_with("Need ") || error.starts_with("1 entries need "), "length {}: {}", len, error);
+        }
+        parse(payload, &mut Vec::new()).unwrap();
+    }
+
+    /// Builds a gmin payload with graphics mode 0x40, opcolor (1, 2, 3) and balance -0.5
+    fn gmin_payload() -> Vec<u8>
+    {
+        vec![0, 0, 0, 0, 0, 0x40, 0, 1, 0, 2, 0, 3, 0xFF, 0x80, 0, 0]
+    }
+
+    /// Builds a tcmi payload: font 1, face 2, size 12, text color (3, 4, 5), background (6, 7, 8) and font "Helvetica"
+    fn tcmi_payload() -> Vec<u8>
+    {
+        [&[0, 0, 0, 0, 0, 1, 0, 2, 0, 12, 0, 0, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 9][..], b"Helvetica"].concat()
+    }
+
+    /// Builds a chan payload with the given layout tag and bitmap and one channel description per label
+    fn chan_payload(layout_tag: u32, bitmap: u32, labels: &[u32]) -> Vec<u8>
+    {
+        let mut payload = vec![0, 0, 0, 0];
+        payload.extend(layout_tag.to_be_bytes());
+        payload.extend(bitmap.to_be_bytes());
+        payload.extend((labels.len() as u32).to_be_bytes());
+        for label in labels
+        {
+            payload.extend(label.to_be_bytes());
+            payload.extend([0; 16]);
+        }
+        payload
+    }
 
     #[test]
     fn test_gmin_tcmi_and_aperture()
@@ -290,5 +321,82 @@ mod tests
         assert!(problems.is_empty());
         EndiannessBox::parse(&[0, 2], &mut problems).unwrap();
         assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn test_truncated_payloads_fail()
+    {
+        assert_prefixes_fail(&gmin_payload(), BaseMediaInfoBox::parse);
+        assert_prefixes_fail(&tcmi_payload(), TimecodeMediaInfoBox::parse);
+        assert_prefixes_fail(&[0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0], ApertureDimensionsBox::parse);
+        assert_prefixes_fail(&chan_payload(0, 0, &[3]), ChannelLayoutBox::parse);
+        assert_prefixes_fail(&[0, 1], EndiannessBox::parse);
+    }
+
+    #[test]
+    fn test_unsupported_versions_fail()
+    {
+        let mut gmin = gmin_payload();
+        gmin[0] = 1;
+        assert_eq!(BaseMediaInfoBox::parse(&gmin, &mut Vec::new()).unwrap_err().to_string(), "gmin version 1 is not supported");
+        let mut tcmi = tcmi_payload();
+        tcmi[0] = 1;
+        assert_eq!(TimecodeMediaInfoBox::parse(&tcmi, &mut Vec::new()).unwrap_err().to_string(), "tcmi version 1 is not supported");
+        let aperture = ApertureDimensionsBox::parse(&[1, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0], &mut Vec::new());
+        assert_eq!(aperture.unwrap_err().to_string(), "track aperture version 1 is not supported");
+        let mut chan = chan_payload(0, 0, &[]);
+        chan[0] = 1;
+        assert_eq!(ChannelLayoutBox::parse(&chan, &mut Vec::new()).unwrap_err().to_string(), "chan version 1 is not supported");
+    }
+
+    #[test]
+    fn test_trailing_bytes_are_reported()
+    {
+        let mut problems = Vec::new();
+        BaseMediaInfoBox::parse(&[&gmin_payload()[..], &[0]].concat(), &mut problems).unwrap();
+        TimecodeMediaInfoBox::parse(&[&tcmi_payload()[..], &[0]].concat(), &mut problems).unwrap();
+        ApertureDimensionsBox::parse(&[0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0], &mut problems).unwrap();
+        ChannelLayoutBox::parse(&[&chan_payload(0, 0, &[])[..], &[0]].concat(), &mut problems).unwrap();
+        EndiannessBox::parse(&[0, 0, 0], &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry"; 5]);
+    }
+
+    #[test]
+    fn test_display_gmin()
+    {
+        let gmin = BaseMediaInfoBox::parse(&gmin_payload(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&gmin), "Version: 0\nGraphics Mode: 0x0040\nOpColor: R=1, G=2, B=3\nBalance: -0.50\n");
+    }
+
+    #[test]
+    fn test_display_tcmi()
+    {
+        let tcmi = TimecodeMediaInfoBox::parse(&tcmi_payload(), &mut Vec::new()).unwrap();
+        assert_eq!(display_with_failures(&tcmi), "Version: 0\nFont: 1 (\"Helvetica\"), face 0x0002, size 12\nText Color: [3, 4, 5], Background Color: [6, 7, 8]\n");
+    }
+
+    #[test]
+    fn test_display_chan_layouts()
+    {
+        let display = |payload: Vec<u8>| display_with_failures(&ChannelLayoutBox::parse(&payload, &mut Vec::new()).unwrap());
+        assert_eq!(display(chan_payload(0, 0, &[1, 2])), "Version: 0\nLayout: 2 channel descriptions, labels 1, 2\n");
+        assert_eq!(display(chan_payload(0x1_0000, 0b1011, &[])), "Version: 0\nLayout: channel bitmap 0x0000000B (3 channels)\n");
+        assert_eq!(display(chan_payload(0x65_0002, 0, &[])), "Version: 0\nLayout: tag 101 with 2 channels (stereo)\n");
+        assert_eq!(display(chan_payload(0x66_0002, 0, &[])), "Version: 0\nLayout: tag 102 with 2 channels (stereo headphones)\n");
+        assert_eq!(display(chan_payload(0x67_0004, 0, &[])), "Version: 0\nLayout: tag 103 with 4 channels\n");
+    }
+
+    #[test]
+    fn test_enda_flag_values()
+    {
+        let mut problems = Vec::new();
+        let big = EndiannessBox::parse(&[0, 0], &mut problems).unwrap();
+        assert_eq!(display_with_failures(&big), "Byte Order: big-endian\n");
+        let little = EndiannessBox::parse(&[0, 1], &mut problems).unwrap();
+        assert_eq!(display_with_failures(&little), "Byte Order: little-endian\n");
+        assert!(problems.is_empty());
+        let invalid = EndiannessBox::parse(&[0, 2], &mut problems).unwrap();
+        assert!(invalid.little_endian == false);
+        assert_eq!(problems, ["endianness flag 2 is invalid; 0 or 1 are allowed"]);
     }
 }

@@ -53,6 +53,7 @@ impl fmt::Display for HexDump<'_>
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;

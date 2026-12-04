@@ -290,6 +290,7 @@ pub fn check_padding(rest: &[u8], what: &str, problems: &mut Vec<String>)
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;

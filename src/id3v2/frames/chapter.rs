@@ -173,3 +173,91 @@ pub fn display_embedded_frame_content(f: &mut fmt::Formatter<'_>, frame: &Id3v2F
         | None => Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::{
+        diagnostic::DissectSession,
+        id3v2::frame::FrameOffset,
+        test_fixtures::{display_with_failures, id3_frame}
+    };
+
+    /// Builds a CHAP payload with element ID `ch1`, 1.000 s to 61.500 s, the given byte offsets and embedded frames
+    fn chapter_payload([start_offset, end_offset]: [u32; 2], sub_frames: &[u8]) -> Vec<u8>
+    {
+        [&b"ch1\0"[..], &1000u32.to_be_bytes(), &61500u32.to_be_bytes(), &start_offset.to_be_bytes(), &end_offset.to_be_bytes(), sub_frames].concat()
+    }
+
+    /// Parses a top-level ID3v2.4 CHAP frame from `data`
+    fn parse(data: &[u8]) -> Result<ChapterFrame>
+    {
+        let mut session = DissectSession::default();
+        let mut context = FrameContext {
+            version_major: 4,
+            depth:         0,
+            path:          "CHAP".to_string(),
+            offset:        FrameOffset::File(10),
+            data_offset:   Some(20),
+            session:       &mut session
+        };
+        ChapterFrame::parse(data, &mut context)
+    }
+
+    #[test]
+    fn test_format_timestamp()
+    {
+        assert_eq!(format_timestamp(0), "00:00:00.000");
+        assert_eq!(format_timestamp(3_723_004), "01:02:03.004");
+    }
+
+    #[test]
+    fn test_parse_without_sub_frames_or_byte_offsets()
+    {
+        let chapter = parse(&chapter_payload([0, 0xFFFF_FFFF], &[])).unwrap();
+        assert_eq!((chapter.start_time, chapter.end_time, chapter.duration()), (1000, 61500, 60500));
+        assert!(chapter.sub_frames.is_empty());
+        assert!(chapter.has_byte_offsets() == false);
+        assert_eq!(display_with_failures(&chapter), "Element ID: \"ch1\"\nTime: 00:00:01.000 - 00:01:01.500 (duration: 00:01:00.500)\n");
+    }
+
+    #[test]
+    fn test_display_with_byte_offsets_and_sub_frames()
+    {
+        // The second embedded frame has an invalid encoding, so it has no content
+        let sub_frames = [id3_frame(4, b"TIT2", b"\x03Intro"), id3_frame(4, b"TIT3", b"\x09bad")].concat();
+        let chapter = parse(&chapter_payload([4096, 8192], &sub_frames)).unwrap();
+        assert_eq!(chapter.sub_frames.len(), 2);
+        assert!(chapter.sub_frames[1].content.is_none());
+        let expected = [
+            "Element ID: \"ch1\"\n", "Time: 00:00:01.000 - 00:01:01.500 (duration: 00:01:00.500)\n", "Byte offsets: 4096 - 8192\n",
+            "Sub-frames: 2 embedded frame(s)\n", "\n",
+            "        Frame offset 0x00000028, ID: [0x54, 0x49, 0x54, 0x32] = \"TIT2\", Size: [0x00, 0x00, 0x00, 0x06] = 6, Flags: 0x0000\n",
+            "        Frame: TIT2 (Title/songname/content description) - Size: 6 bytes\n", "            Encoding: UTF-8\n", "            Value: \"Intro\"\n", "\n",
+            "        Frame offset 0x00000038, ID: [0x54, 0x49, 0x54, 0x33] = \"TIT3\", Size: [0x00, 0x00, 0x00, 0x04] = 4, Flags: 0x0000\n",
+            "        Frame: TIT3 (Subtitle/Description refinement) - Size: 4 bytes\n"
+        ];
+        assert_eq!(display_with_failures(&chapter), expected.concat());
+    }
+
+    #[test]
+    fn test_truncated_payload_errors()
+    {
+        let payload = chapter_payload([0, 0], &[]);
+        let errors: Vec<String> = (0..payload.len()).map(|len| parse(&payload[..len]).unwrap_err().to_string()).collect();
+        let expected: Vec<&str> = (0..payload.len())
+            .map(|len| match len
+            {
+                | 0 => "Chapter frame data is empty",
+                | 1..=3 => "Chapter frame element ID not null-terminated",
+                | 4..=7 => "Chapter frame missing start time",
+                | 8..=11 => "Chapter frame missing end time",
+                | 12..=15 => "Chapter frame missing start offset",
+                | _ => "Chapter frame missing end offset"
+            })
+            .collect();
+        assert_eq!(errors, expected);
+    }
+}

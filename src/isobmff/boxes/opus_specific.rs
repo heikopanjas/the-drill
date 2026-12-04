@@ -96,9 +96,14 @@ impl fmt::Display for OpusSpecificBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// dOps payload: 6 channels, mapping family 1 with 4 streams, 2 of them coupled
+    const SURROUND: [u8; 19] = [0, 6, 0, 0, 0, 0, 0xBB, 0x80, 0, 0, 1, 4, 2, 0, 4, 1, 2, 3, 5];
 
     #[test]
     fn test_stereo_and_multichannel()
@@ -117,5 +122,35 @@ mod tests
         assert_eq!(problems, ["channel mapping family 0 allows at most 2 channels, not 6"]);
         assert!(OpusSpecificBox::parse(&[0, 6, 0, 0, 0, 0, 0xBB, 0x80, 0, 0, 1, 4, 2, 0], &mut Vec::new()).is_err());
         assert!(OpusSpecificBox::parse(&[1; 11], &mut Vec::new()).unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn test_truncated_payload_is_an_error()
+    {
+        for len in 0..SURROUND.len()
+        {
+            let error = OpusSpecificBox::parse(&SURROUND[..len], &mut Vec::new()).unwrap_err();
+            assert!(error.to_string().starts_with("Need "), "{}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_display_lists_the_channel_mapping()
+    {
+        let surround = OpusSpecificBox::parse(&SURROUND, &mut Vec::new()).unwrap();
+        assert_eq!(
+            display_with_failures(&surround),
+            "Version: 0\nOutput Channels: 6\nPre-Skip: 0 samples\nInput Sample Rate: 48000 Hz\nOutput Gain: 0.00 dB\nChannel Mapping Family: 1\nStreams: 4 (2 \
+             coupled), mapping [0, 4, 1, 2, 3, 5]\n"
+        );
+    }
+
+    #[test]
+    fn test_invalid_counts_are_problems()
+    {
+        let mut problems = Vec::new();
+        let opus = OpusSpecificBox::parse(&[0, 0, 0, 0, 0, 0, 0xBB, 0x80, 0, 0, 1, 1, 2, 0xAA], &mut problems).unwrap();
+        assert_eq!(opus.channel_mapping, Some(OpusChannelMapping { stream_count: 1, coupled_count: 2, mapping: Vec::new() }));
+        assert_eq!(problems, ["2 coupled streams exceed the 1 streams", "1 trailing bytes after the last entry", "output channel count 0 is invalid"]);
     }
 }

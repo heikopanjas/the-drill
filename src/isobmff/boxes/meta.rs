@@ -63,9 +63,11 @@ impl fmt::Display for MetaBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
 
     #[test]
     fn test_parse_detects_quicktime_layout_by_hdlr_child()
@@ -91,5 +93,12 @@ mod tests
         {
             assert!(MetaBox::parse(&[0; 4][..len]).is_err(), "length {} must be rejected", len);
         }
+    }
+
+    #[test]
+    fn test_display_names_the_layout()
+    {
+        assert_eq!(display_with_failures(&MetaBox::Iso { version: 0, flags: 1 }), "Layout: ISO FullBox (version 0, flags 0x000001)\n");
+        assert_eq!(display_with_failures(&MetaBox::QuickTime), "Layout: QuickTime (no FullBox header)\n");
     }
 }

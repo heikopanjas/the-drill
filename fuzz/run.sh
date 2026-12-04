@@ -19,6 +19,7 @@ if [ -n "${3:-}" ]
 then
     corpora+=("$3")
 fi
+# Expanded with ${dictionary[@]+...}: bash 3.2 (macOS) treats an empty array as unbound under set -u
 dictionary=()
 if [ "$target" != "dissect_id3v2" ]
 then
@@ -28,4 +29,4 @@ fi
 # -malloc_limit_mb below the default (the RSS limit) catches allocations sized by corrupt counts; -timeout catches
 # inputs that make the dissector slow instead of failing
 cargo fuzz run "$target" "${corpora[@]}" -- \
-    -fork=4 -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024 -max_len=65536 "${dictionary[@]}"
+    -fork=4 -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024 -max_len=65536 ${dictionary[@]+"${dictionary[@]}"}

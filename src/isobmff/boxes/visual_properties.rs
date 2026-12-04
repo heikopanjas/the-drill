@@ -286,9 +286,23 @@ impl fmt::Display for ColourInformationBox
 }
 
 #[cfg(test)]
+#[coverage(off)]
 mod tests
 {
     use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    /// Returns the codes below 256 that `name` does not call reserved
+    fn named_codes(name: fn(u16) -> &'static str) -> Vec<u16>
+    {
+        (0..=255).filter(|&code| name(code) != "reserved").collect()
+    }
+
+    /// Builds a clap payload from its eight fields
+    fn clap_payload(fields: [u32; 8]) -> Vec<u8>
+    {
+        fields.iter().flat_map(|value| value.to_be_bytes()).collect()
+    }
 
     #[test]
     fn test_pasp_and_clap()
@@ -321,5 +335,99 @@ mod tests
         assert_eq!(problems, ["ICC profile header declares 12 bytes, but 8 are present"]);
         assert_eq!(ColourInformationBox::parse(b"abcd\0", &mut Vec::new()).unwrap().information, ColourInformation::Other { len: 1 });
         assert!(ColourInformationBox::parse(b"nclx\0\x09\0\x10\0\x09", &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_h273_code_names()
+    {
+        assert_eq!(named_codes(primaries_name), [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22]);
+        assert_eq!(named_codes(transfer_name), [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+        assert_eq!(named_codes(matrix_name), [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        assert_eq!((primaries_name(12), primaries_name(22), primaries_name(u16::MAX)), ("SMPTE EG 432-1 (Display P3)", "EBU Tech 3213-E", "reserved"));
+        assert_eq!((transfer_name(13), transfer_name(18), transfer_name(3)), ("sRGB (IEC 61966-2-1)", "HLG (ARIB STD-B67)", "reserved"));
+        assert_eq!((matrix_name(0), matrix_name(14), matrix_name(3)), ("identity (RGB)", "ICtCp", "reserved"));
+    }
+
+    #[test]
+    fn test_pasp_truncated_or_zero_spacing()
+    {
+        let payload = [0, 0, 0, 1, 0, 0, 0, 1];
+        for len in 0..payload.len()
+        {
+            let error = PixelAspectRatioBox::parse(&payload[..len], &mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), format!("Need 4 bytes at offset {}, only {} remain", len / 4 * 4, len % 4));
+        }
+        let mut problems = Vec::new();
+        PixelAspectRatioBox::parse(&[0, 0, 0, 1, 0, 0, 0, 0, 9], &mut problems).unwrap();
+        assert_eq!(problems, ["1 trailing bytes after the last entry", "pixel spacing 0 does not define an aspect ratio"]);
+    }
+
+    #[test]
+    fn test_clap_truncated_payload_fails()
+    {
+        let payload = clap_payload([1; 8]);
+        for len in 0..payload.len()
+        {
+            let error = CleanApertureBox::parse(&payload[..len], &mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), format!("Need 4 bytes at offset {}, only {} remain", len / 4 * 4, len % 4));
+        }
+    }
+
+    #[test]
+    fn test_clap_display_lists_fractions()
+    {
+        let mut problems = Vec::new();
+        let clap = CleanApertureBox::parse(&clap_payload([1920, 1, 1080, 2, (-3i32) as u32, 4, 5, 6]), &mut problems).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(display_with_failures(&clap), "Width: 1920/1\nHeight: 1080/2\nOffset: horizontal -3/4, vertical 5/6\n");
+    }
+
+    #[test]
+    fn test_colr_truncated_fields_fail()
+    {
+        let payload = b"nclx\0\x01\0\x01\0\x01\0";
+        for len in 0..payload.len()
+        {
+            let error = ColourInformationBox::parse(&payload[..len], &mut Vec::new()).unwrap_err().to_string();
+            assert!(error.starts_with("Need "), "length {}: {}", len, error);
+        }
+    }
+
+    #[test]
+    fn test_colr_nclx_reserved_bits_and_trailing_bytes()
+    {
+        let mut problems = Vec::new();
+        let nclx = ColourInformationBox::parse(b"nclx\0\x01\0\x01\0\x01\x01\0", &mut problems).unwrap();
+        assert_eq!(nclx.information, ColourInformation::OnScreen { primaries: 1, transfer: 1, matrix: 1, full_range: false });
+        assert_eq!(problems, ["reserved bits after the full range flag are not zero", "1 trailing bytes after the last entry"]);
+    }
+
+    #[test]
+    fn test_colr_icc_profile_sizes()
+    {
+        let mut problems = Vec::new();
+        let matching = ColourInformationBox::parse(&[&b"rICC"[..], &[0, 0, 0, 4]].concat(), &mut problems).unwrap();
+        assert_eq!(matching.information, ColourInformation::IccProfile { restricted: true, len: 4 });
+        let short = ColourInformationBox::parse(b"prof\0\0", &mut problems).unwrap();
+        assert_eq!(short.information, ColourInformation::IccProfile { restricted: false, len: 2 });
+        assert!(problems.is_empty(), "{:?}", problems);
+    }
+
+    #[test]
+    fn test_colr_display_by_colour_type()
+    {
+        let display = |payload: &[u8]| display_with_failures(&ColourInformationBox::parse(payload, &mut Vec::new()).unwrap());
+        assert_eq!(
+            display(b"nclx\0\x09\0\x10\0\x09\x80"),
+            "Colour Type: 'nclx'\nColour Primaries: BT.2020 (9)\nTransfer Characteristics: PQ (SMPTE ST 2084) (16)\nMatrix Coefficients: BT.2020 non-constant \
+             luminance (9)\nFull Range: true\n"
+        );
+        assert_eq!(
+            display(b"nclc\0\x01\0\x01\0\x01"),
+            "Colour Type: 'nclc'\nColour Primaries: BT.709 (1)\nTransfer Characteristics: BT.709 (1)\nMatrix Coefficients: BT.709 (1)\n"
+        );
+        assert_eq!(display(b"rICC\0\0\0\x04"), "Colour Type: 'rICC'\nICC Profile: 4 bytes (restricted)\n");
+        assert_eq!(display(b"prof\0\0\0\x04"), "Colour Type: 'prof'\nICC Profile: 4 bytes (unrestricted)\n");
+        assert_eq!(display(b"abcd\0"), "Colour Type: 'abcd'\nColour Data: 1 bytes (colour type not decoded)\n");
     }
 }

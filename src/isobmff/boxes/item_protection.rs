@@ -39,3 +39,22 @@ impl fmt::Display for ItemProtectionBox
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[coverage(off)]
+mod tests
+{
+    use super::*;
+    use crate::test_fixtures::display_with_failures;
+
+    #[test]
+    fn test_prefix_and_display()
+    {
+        let ipro = ItemProtectionBox::parse(&[0, 0, 0, 1, 0, 2]).unwrap();
+        assert_eq!(display_with_failures(&ipro), "Version: 0\nFlags: 0x000001\nProtection Count: 2\n");
+        for len in 0..ItemProtectionBox::PREFIX_LEN
+        {
+            assert!(ItemProtectionBox::parse(&[0, 0, 0, 1, 0, 2][..len]).is_err(), "{} bytes", len);
+        }
+    }
+}
