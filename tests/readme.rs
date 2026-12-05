@@ -172,7 +172,7 @@ fn test_readme_examples_match_the_binary()
 {
     let readme_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md");
     let readme = fs::read_to_string(&readme_path).unwrap();
-    let directory = std::env::temp_dir().join(format!("the-drill-readme-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("drill-readme-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
 
     let lines: Vec<&str> = readme.lines().collect();

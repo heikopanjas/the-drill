@@ -1,4 +1,4 @@
-//! The Drill: diagnostic dissection of ID3v2 tags and ISO Base Media File Format containers
+//! drill: diagnostic dissection of ID3v2 tags and ISO Base Media File Format containers
 
 // Project style requires explicit boolean comparisons (`== true` / `== false`), which this lint rejects.
 #![allow(clippy::bool_comparison)]

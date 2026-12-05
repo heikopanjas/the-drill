@@ -213,6 +213,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drill"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap_complete",
+ "owo-colors",
+ "proptest",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -555,17 +566,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys",
-]
-
-[[package]]
-name = "the-drill"
-version = "4.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "clap_complete",
- "owo-colors",
- "proptest",
 ]
 
 [[package]]

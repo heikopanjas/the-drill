@@ -2,8 +2,8 @@
 
 use std::io::{Cursor, sink};
 
+use drill::{DissectOptions, Result, dissect_source};
 use proptest::{collection::vec, option, prelude::*};
-use the_drill::{DissectOptions, Result, dissect_source};
 
 #[path = "../src/test_fixtures.rs"] mod fixtures;
 

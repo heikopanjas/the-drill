@@ -4,6 +4,16 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-05 (v5.0.0, project renamed to drill)
+
+- the package and library crate are now drill instead of the-drill and the_drill, and the fuzz crate is drill-fuzz; every use the_drill path, both lock files and the temporary file prefixes in the tests follow
+- the bin entry in Cargo.toml is gone, because the default binary of a package named drill is already drill
+- the github repository is now heikopanjas/drill: the readme clone instructions and the git origin url follow; the readme and agents headings, the agents overview and the lib.rs doc comment name the project drill
+- unchanged: the readme fixture text inside the drill and the drill podcast is sample data, and the probe record in docs/CODE_REVIEW_FIX_PLAN.md keeps the-drill as original evidence
+- a local coverage target built before the rename keeps stale the_drill objects that cargo llvm-cov clean --workspace no longer removes; run a full cargo llvm-cov clean once
+- rationale: completes the 4.0.0 rename so the command, crate and repository share one name; reverses the 4.0.0 decision to keep the project name for the package, library, fuzz crate and repository
+- version bump: 4.1.0 to 5.0.0 (MAJOR - code using the library must change the_drill to drill)
+
 ### 2026-12-04 (v4.1.0, shell completions command, 17:30 CET)
 
 - added drill completions <SHELL> for bash, elvish, fish, powershell and zsh; the script is generated from the clap Cli definition by clap_complete 4.6 in the new src/completions.rs (write_completions)

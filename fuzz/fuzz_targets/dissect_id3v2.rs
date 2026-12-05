@@ -5,7 +5,7 @@
 use std::io::{Cursor, sink};
 
 use libfuzzer_sys::fuzz_target;
-use the_drill::{DissectOptions, Result, dissect_source};
+use drill::{DissectOptions, Result, dissect_source};
 
 #[path = "../../src/test_fixtures.rs"]
 mod fixtures;

@@ -1,4 +1,4 @@
-# The Drill
+# drill
 
 A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers (MP4, MOV, M4A, etc.). Built in Rust for cross-platform compatibility with a focus on detailed diagnostic output. It is a structural inspector, not a conformance validator: see [Current limitations](#current-limitations) for what is decoded and checked today.
 
@@ -70,8 +70,8 @@ A November 2026 code review and the fixes that followed are recorded in
 ### From Source
 
 ```bash
-git clone https://github.com/heikopanjas/the-drill.git
-cd the-drill
+git clone https://github.com/heikopanjas/drill.git
+cd drill
 cargo build --release
 ```
 

@@ -69,11 +69,11 @@ mod tests
     #[test]
     fn test_dissect_file_names_the_path_of_a_failure()
     {
-        let missing = std::env::temp_dir().join(format!("the-drill-missing-{}.mp4", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("drill-missing-{}.mp4", std::process::id()));
         let error = dissect_file(&missing, &DissectOptions::ALL, &mut Vec::new()).unwrap_err();
         assert_eq!(error.to_string(), format!("Failed to open {}", missing.display()));
 
-        let path = std::env::temp_dir().join(format!("the-drill-forced-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("drill-forced-{}.mp4", std::process::id()));
         std::fs::write(&path, crate::test_fixtures::sample_isobmff_file()).unwrap();
         let options = DissectOptions { format: Some(crate::FormatOverride::Id3v24), ..DissectOptions::ALL };
         let error = dissect_file(&path, &options, &mut Vec::new()).unwrap_err();
@@ -84,7 +84,7 @@ mod tests
     #[test]
     fn test_dissect_file_writes_the_path_first_and_returns_the_report()
     {
-        let path = std::env::temp_dir().join(format!("the-drill-dissect-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("drill-dissect-{}.mp4", std::process::id()));
         std::fs::write(&path, crate::test_fixtures::sample_isobmff_file()).unwrap();
         let output = write_with_failures(|out| dissect_file(&path, &DissectOptions::ALL, out).map(|report| assert!(report.diagnostics().is_empty())));
         std::fs::remove_file(&path).unwrap();

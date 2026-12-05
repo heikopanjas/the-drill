@@ -1,13 +1,13 @@
-# Agent Instructions for The Drill
+# Agent Instructions for drill
 
-**Last updated:** December 4, 2026
+**Last updated:** December 5, 2026
 
 ## Project Overview
-This is a Rust project called "the-drill" - a diagnostic tool focused on dissecting ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers. The project runs on macOS, Windows, and Linux with a modular architecture and CLI interface.
+This is a Rust project called "drill" - a diagnostic tool focused on dissecting ID3v2 tags (MP3 files) and ISO Base Media File Format (ISOBMFF) containers. The project runs on macOS, Windows, and Linux with a modular architecture and CLI interface.
 
 ## Mission Statement
 
-The Drill is a Rust-based diagnostic CLI for dissecting ID3v2 tags and ISO Base Media File Format containers. Its purpose is to provide detailed, specification-aware analysis of media metadata and container structures across macOS, Windows, and Linux, with modular dissectors, rich diagnostic output, and format-specific data display for debugging and inspection workflows.
+drill is a Rust-based diagnostic CLI for dissecting ID3v2 tags and ISO Base Media File Format containers. Its purpose is to provide detailed, specification-aware analysis of media metadata and container structures across macOS, Windows, and Linux, with modular dissectors, rich diagnostic output, and format-specific data display for debugging and inspection workflows.
 
 ## Technology Stack
 
@@ -75,7 +75,7 @@ See skill: `git-workflow`
 ### Project Structure
 
 - Source code in `src/`
-- Main entry point: `src/main.rs` (CLI parsing and error reporting; delegates to the library), built as the `drill` executable through the `[[bin]]` entry in `Cargo.toml`; the package and library keep the project name (`the-drill`, `the_drill`)
+- Main entry point: `src/main.rs` (CLI parsing and error reporting; delegates to the library), built as the `drill` executable; the package, the library crate (`drill`), the fuzz crate (`drill-fuzz`) and the GitHub repository (`heikopanjas/drill`) all carry the command name
 - Library root: `src/lib.rs` (module declarations, public re-exports, `anyhow::Result`, `require!` macro)
 - Core modules:
   - `src/dissect.rs` - Entry points `dissect_file` (dissect and render a file, return its diagnostics) and `dissect_source` (detect and dissect any `ReadSeek` source without output)

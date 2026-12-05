@@ -23,7 +23,7 @@ struct Run
 /// Writes `bytes` to a temporary file named after `name`, runs `drill dissect` on it with `args`, and removes it
 fn dissect(name: &str, bytes: &[u8], args: &[&str]) -> Run
 {
-    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-{}", std::process::id(), name));
+    let path = std::env::temp_dir().join(format!("drill-cli-{}-{}", std::process::id(), name));
     fs::write(&path, bytes).unwrap();
     let run = dissect_path(&path, args);
     fs::remove_file(&path).unwrap();
@@ -161,7 +161,7 @@ fn test_truncated_tag_is_malformed_in_every_mode()
 #[test]
 fn test_missing_file_exits_one_with_path()
 {
-    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-missing", std::process::id()));
+    let path = std::env::temp_dir().join(format!("drill-cli-{}-missing", std::process::id()));
     let run = dissect_path(&path, &[]);
 
     assert_eq!(run.status, Some(1));
@@ -230,7 +230,7 @@ fn test_colors_follow_the_color_option()
     let diagnostics = dissect("color-diagnostics.mp4", &[malformed_mvhd_file(), unsupported_meta].concat(), &["--color", "always"]);
     assert!(diagnostics.stderr.contains("\u{1b}[31m✗\u{1b}[39m malformed"), "{}", diagnostics.stderr);
     assert!(diagnostics.stderr.contains("\u{1b}[33m!\u{1b}[39m unsupported"), "{}", diagnostics.stderr);
-    let missing = dissect_path(&std::env::temp_dir().join("the-drill-cli-missing.mp4"), &["--color", "always"]);
+    let missing = dissect_path(&std::env::temp_dir().join("drill-cli-missing.mp4"), &["--color", "always"]);
     assert_eq!(missing.status, Some(1));
     assert!(missing.stderr.starts_with("\u{1b}[31m✗\u{1b}[39m Error: Failed to open"), "{}", missing.stderr);
 }
@@ -250,7 +250,7 @@ fn test_closed_output_pipe_ends_quietly()
 {
     // Thousands of frames produce far more output than a pipe buffer holds
     let frames: Vec<u8> = (0..20_000).flat_map(|_| fixtures::id3_frame(4, b"TIT2", b"\x03title")).collect();
-    let path = std::env::temp_dir().join(format!("the-drill-cli-{}-pipe.mp3", std::process::id()));
+    let path = std::env::temp_dir().join(format!("drill-cli-{}-pipe.mp3", std::process::id()));
     fs::write(&path, fixtures::id3_tag(4, 0, &frames)).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_drill")).arg("dissect").arg(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();

@@ -7,8 +7,8 @@ use std::{
 };
 
 use clap::Parser;
+use drill::{Cli, ColorChoice, Commands, DissectArgs, DissectOptions, Result, dissect_file, write_completions};
 use owo_colors::{OwoColorize, Stream};
-use the_drill::{Cli, ColorChoice, Commands, DissectArgs, DissectOptions, Result, dissect_file, write_completions};
 
 /// Exit status when dissection completed but found malformed structures
 const EXIT_MALFORMED: u8 = 2;
