@@ -43,9 +43,9 @@ pub fn check_fragments(boxes: &[IsobmffBox], file_len: u64, report: &mut Dissect
             }
             previous_sequence = sequence.or(previous_sequence);
 
-            for traf in children(top, b"traf")
+            for (index, traf) in children(top, b"traf").enumerate()
             {
-                check_track_fragment(top, traf, &child_path(&path, "traf"), movie.as_ref(), file_len, report);
+                check_track_fragment(top, traf, index == 0, &child_path(&path, "traf"), movie.as_ref(), file_len, report);
             }
         }
         else if top.box_type == b"mfra" &&
@@ -113,7 +113,9 @@ fn children<'a>(parent: &'a IsobmffBox, box_type: &'a [u8; 4]) -> impl Iterator<
 }
 
 /// Checks one `traf` of `moof`: its track against `trex`, default resolution for its runs, and the extent of its data
-fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, movie: Option<&MovieDefaults>, file_len: u64, report: &mut DissectReport)
+///
+/// `is_first` tells whether `traf` is the first track fragment of `moof`, which decides its implicit base.
+fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, is_first: bool, path: &str, movie: Option<&MovieDefaults>, file_len: u64, report: &mut DissectReport)
 {
     let Some(tfhd) = traf.children.iter().find_map(|child| match &child.content
     {
@@ -156,7 +158,7 @@ fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, movie:
         {
             malformed("samples have no size, and neither tfhd nor trex supplies a default".to_string());
         }
-        if let Some(end) = data_end(moof, tfhd, trun, default_size) &&
+        if let Some(end) = data_end(moof, is_first, tfhd, trun, default_size) &&
             end > file_len
         {
             malformed(format!("sample data ends at 0x{:08X}, beyond the end of the {}-byte file", end, file_len));
@@ -187,14 +189,15 @@ fn check_track_fragment(moof: &IsobmffBox, traf: &IsobmffBox, path: &str, movie:
 
 /// Returns the file offset just past the sample data of `trun`, if its base and every sample size are known
 ///
-/// Only explicit base data offsets and moof-relative bases are resolved; the implicit base that continues after the
-/// previous track fragment's data is not.
-fn data_end(moof: &IsobmffBox, tfhd: &TrackFragmentHeaderBox, trun: &TrackRunBox, default_size: Option<u32>) -> Option<u64>
+/// The base is the explicit base data offset or the start of `moof`, which ISO/IEC 14496-12 also implies for the first
+/// track fragment of a `moof`. The implicit base of a later track fragment, which continues after the previous track
+/// fragment's data, is not resolved.
+fn data_end(moof: &IsobmffBox, is_first: bool, tfhd: &TrackFragmentHeaderBox, trun: &TrackRunBox, default_size: Option<u32>) -> Option<u64>
 {
     let base = match tfhd.base_data_offset
     {
         | Some(base) => base,
-        | None if tfhd.flags & DEFAULT_BASE_IS_MOOF != 0 => moof.offset,
+        | None if tfhd.flags & DEFAULT_BASE_IS_MOOF != 0 || is_first == true => moof.offset,
         | None => return None
     };
     let total = trun.data_len(default_size)?;
@@ -361,9 +364,23 @@ mod tests
         assert_eq!(findings.len(), 1);
         assert!(findings[0].starts_with("moof/traf/trun: sample data ends at 0x00001014, beyond the end of the"), "{:?}", findings);
 
-        // A base that continues after the previous fragment's data is not resolved
+        // The implicit base of the first track fragment is the start of its moof
         let implicit = isobmff_box(b"tfhd", &full_box_payload(0, 0, &fields(&[1])));
-        assert!(messages(&[moov(1024, 10), moof_with(&[implicit, trun])]).is_empty());
+        let far = isobmff_box(b"trun", &full_box_payload(0, 0x1, &fields(&[2, 0x1000])));
+        let movie = moov(1024, 10);
+        let fragment = moof_with(&[implicit.clone(), far.clone()]);
+        let moof_offset = ftyp().len() + movie.len();
+        assert_eq!(messages(&[movie.clone(), fragment.clone()]), [format!(
+            "moof/traf/trun: sample data ends at 0x{:08X}, beyond the end of the {}-byte file",
+            moof_offset + 0x1000 + 20,
+            moof_offset + fragment.len()
+        )]);
+        assert!(messages(&[movie.clone(), moof_with(&[implicit.clone(), trun.clone()])]).is_empty());
+
+        // The implicit base of a later track fragment continues after the previous one's data and is not resolved
+        let mfhd = isobmff_box(b"mfhd", &full_box_payload(0, 0, &fields(&[1])));
+        let trafs = [isobmff_box(b"traf", &[implicit.clone(), trun].concat()), isobmff_box(b"traf", &[implicit, far].concat())];
+        assert!(messages(&[movie, isobmff_box(b"moof", &[&[mfhd][..], &trafs].concat().concat())]).is_empty());
 
         // A data offset before the start of the file cannot be resolved either
         let zero_base = isobmff_box(b"tfhd", &full_box_payload(0, 0x1, &[&fields(&[1])[..], &0u64.to_be_bytes()].concat()));

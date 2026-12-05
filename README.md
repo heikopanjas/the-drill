@@ -55,8 +55,8 @@ A November 2026 code review and the fixes that followed are recorded in
 [docs/CODE_REVIEW_FIX_PLAN.md](docs/CODE_REVIEW_FIX_PLAN.md). These gaps remain:
 
 - A box with an invalid size ends the walk of its parent, because the next sibling cannot be located; the boxes before it and the parent's own siblings are still shown
-- ID3v2.2 tags and MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
-- `idat` contents (such as image grid descriptors) and the sample entries of other than visual, audio, `tx3g` and `wvtt` formats are shown as opaque data, including encrypted text entries (`enct`); `seig` sample groups that change the IV size and PIFF `uuid` encryption boxes are not interpreted; codec bitstreams and parameter sets are not parsed; the fragment check does not resolve the implicit base offset of a track fragment that follows another one in the same `moof`
+- ID3v2.2 tags are reported as Unknown; MPEG audio frames are recognized but not dissected; ISOBMFF files whose first boxes are of other types are reported as Unknown unless `--format isobmff` is given
+- `idat` contents (such as image grid descriptors) are shown as opaque data, and sample entries of formats other than visual, audio, `tx3g`, `wvtt` and `tmcd` show only their data reference index, including encrypted text entries (`enct`); the IV size of `seig` sample groups is not applied when decoding `senc` records, and PIFF `uuid` encryption boxes are not interpreted; codec bitstreams and parameter sets are not parsed; the fragment check does not resolve the implicit base offset of a track fragment that follows another one in the same `moof`
 - Compressed (zlib) and encrypted ID3v2 frames are not decompressed or decrypted, and the extended header CRC is shown but not verified
 
 ## Installation
@@ -539,7 +539,7 @@ checks this table against the decoders.
 | Data references | `dref` `url ` `urn ` | Decoded |
 | Sample tables | `stsd` `stts` `ctts` `stsc` `stsz` `stz2` `stco` `co64` `stss` | Decoded |
 | Advanced sample tables and groups | `sdtp` `stdp` `padb` `stsh` `subs` `sbgp` `sgpd` | Decoded |
-| Sample entries (by track handler, or by format code without one) | `avc1` `avc2` `avc3` `avc4` `hvc1` `hev1` `dvh1` `dvhe` `dva1` `dvav` `av01` `vp08` `vp09` `mp4v` `s263` `encv` `mjp2` `jpeg` `apch` `apcn` `apcs` `apco` `ap4h` `ap4x` `mp4a` `enca` `ac-3` `ec-3` `Opus` `fLaC` `alac` `samr` `sawb` `lpcm` `sowt` `twos` `ipcm` `fpcm` `dtsc` `dtsh` `dtsl` `dtse` `.mp3` `mp3 ` `tx3g` `wvtt` `tmcd` | Decoded inside `stsd` |
+| Sample entries (by track handler, or by format code without one) | `avc1` `avc2` `avc3` `avc4` `hvc1` `hev1` `dvh1` `dvhe` `dva1` `dvav` `av01` `vp08` `vp09` `mp4v` `s263` `encv` `mjp2` `jpeg` `apch` `apcn` `apcs` `apco` `ap4h` `ap4x` `mp4a` `enca` `ac-3` `ec-3` `ac-4` `Opus` `fLaC` `alac` `samr` `sawb` `mha1` `mhm1` `lpcm` `sowt` `twos` `ipcm` `fpcm` `dtsc` `dtsh` `dtsl` `dtse` `.mp3` `mp3 ` `tx3g` `wvtt` `tmcd` | Decoded inside `stsd` |
 | Codec configuration | `avcC` `hvcC` `av1C` `vpcC` `esds` `dac3` `dec3` `dOps` `dfLa` | Decoded |
 | ALAC configuration | `alac` | Decoded inside audio sample entries |
 | Visual properties | `pasp` `clap` `colr` `btrt` `mdcv` `clli` | Decoded |

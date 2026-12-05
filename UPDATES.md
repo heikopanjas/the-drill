@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-05 (v5.0.1, current limitations review, 12:40 CET)
+
+- the fragment check resolves the implicit base of the first track fragment of a moof to the start of the moof, as iso 14496-12 8.8.7.1 defines, so sample data beyond the file is reported for it too; later track fragments without a base stay unresolved
+- the readme current limitations no longer claim that id3v2.2 tags are recognized (they are reported as unknown), list tmcd among the decoded sample entries, note that other entries show their data reference index, and state that seig descriptions are decoded but their iv size is not applied to senc records
+- the capability matrix lists the ac-4, mha1 and mhm1 sample entries, and its test now also fails for a sample entry format the code decodes but the matrix does not list; the format codes are read from sample_entry.rs because not all of them are named box types
+- rationale: the limitations section and the matrix had drifted from the code; the first track fragment was left unchecked although its base is fully defined
+- version bump: 5.0.0 to 5.0.1 (PATCH - bug fix in a consistency check and documentation corrections)
+
 ### 2026-12-05 (v5.0.0, project renamed to drill)
 
 - the package and library crate are now drill instead of the-drill and the_drill, and the fuzz crate is drill-fuzz; every use the_drill path, both lock files and the temporary file prefixes in the tests follow

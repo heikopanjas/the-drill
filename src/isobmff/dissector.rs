@@ -1103,9 +1103,14 @@ mod tests
     fn named_box_types() -> Vec<FourCc>
     {
         let source = include_str!("box.rs");
-        let table = &source[source.find("pub fn get_box_description").expect("description table")..];
+        four_cc_literals(&source[source.find("pub fn get_box_description").expect("description table")..])
+    }
+
+    /// Returns the distinct four-byte string literals in `source`, in order of appearance
+    fn four_cc_literals(source: &str) -> Vec<FourCc>
+    {
         let mut types = Vec::new();
-        let mut rest = table;
+        let mut rest = source;
         while let Some(start) = rest.find("b\"")
         {
             let literal = &rest[start + 2..];
@@ -1160,6 +1165,7 @@ mod tests
         let end = readme.find("<!-- capability-matrix:end -->").expect("matrix end marker");
         let mut decoded = Vec::new();
         let mut walked = Vec::new();
+        let mut in_stsd = Vec::new();
         for row in readme[start..end].lines().filter(|line| line.starts_with("| ")).skip(1)
         {
             let columns: Vec<&str> = row.split(" | ").collect();
@@ -1179,7 +1185,11 @@ mod tests
                         walked.push(code);
                         true
                     }
-                    | "Decoded inside `stsd`" => sample_entry_kind(&code, None, 0).is_some(),
+                    | "Decoded inside `stsd`" =>
+                    {
+                        in_stsd.push(code);
+                        sample_entry_kind(&code, None, 0).is_some()
+                    }
                     | "Decoded inside audio sample entries" =>
                         IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"alac"), Some(ContainerKind::AudioSampleEntry { stsd_version: 0 }))).is_some(),
                     | "Decoded inside `ilst` items" => IsobmffDissector::leaf_decoder(&code, &scope_in(Some(b"\xA9nam"), Some(ContainerKind::MetadataItem))).is_some(),
@@ -1207,6 +1217,16 @@ mod tests
         let missing: Vec<String> = actually_walked.iter().filter(|code| walked.contains(code) == false).map(|code| code.to_string()).collect();
         let extra: Vec<String> = walked.iter().filter(|code| actually_walked.contains(code) == false).map(FourCc::to_string).collect();
         assert!(missing.is_empty() == true && extra.is_empty() == true, "walked but not listed: {:?}; listed but not walked: {:?}", missing, extra);
+
+        // Every format code with a layout of its own must be listed; not all of them are named types, so they are read from the code
+        let source = include_str!("sample_entry.rs");
+        let kinds = &source[source.find("pub fn sample_entry_kind").expect("sample entry kinds")..source.find("fn read_header").expect("end of sample entry kinds")];
+        let unlisted: Vec<String> = four_cc_literals(kinds)
+            .iter()
+            .filter(|code| sample_entry_kind(code, None, 0).is_some() && in_stsd.contains(code) == false)
+            .map(FourCc::to_string)
+            .collect();
+        assert!(unlisted.is_empty() == true, "sample entries decoded but not listed: {:?}", unlisted);
     }
 
     /// Builds a `dref` payload: FullBox header, declared entry count, then `entries`
