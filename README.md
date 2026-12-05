@@ -19,7 +19,7 @@ A versatile media file analysis tool that dissects ID3v2 tags (MP3 files) and IS
 ### ISOBMFF Support
 
 - **Hierarchical box walking** for MP4, MOV, M4A, M4V, 3GP and related containers; every box size is validated against its parent (up to 32 nesting levels)
-- **Descriptions for 271 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
+- **Descriptions for 274 named box types**, covering ISO/IEC 14496-12 structure, iTunes metadata items, codec sample entries and configuration boxes, subtitles, protection, fragmentation and QuickTime boxes. A description names a box; it does not mean its content is decoded
 - **Validated decoders**: every decoder checks its complete layout for its version (for example 100 or 112 bytes for `mvhd`), reports unknown versions as unsupported, and reports defects that still allow decoding, such as a zero timescale or track ID, an invalid language code, an unterminated or non-UTF-8 string, or a partial brand or track ID, as malformed while showing the decoded fields
 - **Typed decoders for 87 box types**, plus sample entries, every track reference type, QuickTime user data text, iTunes `data` values and freeform names in their contexts; the [capability matrix](#capability-matrix) lists them
 - **Sample entries**: the children of `stsd` are decoded by the handler of their track: every entry of a video track has the visual layout and every entry of a sound track the audio layout (ISO, or QuickTime sound description version 0, 1 or 2), whatever its format code, and their configuration boxes are walked as children. `tx3g` and `wvtt` subtitle entries and QuickTime `tmcd` timecode entries are decoded too; entries of other formats show their data reference index and stay opaque
@@ -528,7 +528,7 @@ ID3v2.3 Frames:
 
 How far each ISOBMFF box is understood. **Decoded** boxes have typed decoders that validate their layout and report
 defects; **Children walked** containers are checked for valid child sizes, and their children are dissected; all other
-of the 271 named box types are shown with their name and size, and their payload as raw data with `--dump`. A unit test
+of the 274 named box types are shown with their name and size, and their payload as raw data with `--dump`. A unit test
 checks this table against the decoders.
 
 <!-- capability-matrix:start -->

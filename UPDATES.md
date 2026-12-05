@@ -4,6 +4,12 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-05 (v5.0.2, sample entry descriptions, 13:05 CET)
+
+- added descriptions for the ac-4, mha1 and mhm1 sample entries, which were decoded but shown without a name; the readme counts 274 named box types and fuzz/isobmff.dict was regenerated with the three codes
+- rationale: every sample entry format with a decoded layout should also be named in the output
+- version bump: 5.0.1 to 5.0.2 (PATCH - output naming addition, no interface change)
+
 ### 2026-12-05 (v5.0.1, current limitations review, 12:40 CET)
 
 - the fragment check resolves the implicit base of the first track fragment of a moof to the start of the moof, as iso 14496-12 8.8.7.1 defines, so sample data beyond the file is reported for it too; later track fragments without a base stay unresolved
